@@ -448,100 +448,18 @@ struct MatchView: View {
         return Rectangle()
             .fill(WaslaTheme.panelElevated)
             .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                if let data = thumbnails[record.id], let ui = UIImage(data: data) {
-                    Image(uiImage: ui)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    VStack(spacing: 5) {
-                        Image(systemName: record.hasPreview
-                              ? "photo" : "photo.badge.exclamationmark")
-                            .font(.system(size: 20, weight: .light))
-                        Text(record.hasPreview ? "جارٍ تجهيز المصغرة" : "لا معاينة")
-                            .font(.caption2)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .foregroundStyle(WaslaTheme.textSecondary)
-                    .padding(6)
-                }
-            }
-            .overlay(alignment: .topLeading) {
-                if isSelected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 22))
-                        .foregroundStyle(.white, WaslaTheme.accent)
-                        .padding(6)
-                } else if isSelecting {
-                    Image(systemName: "circle")
-                        .font(.system(size: 22))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .shadow(color: .black.opacity(0.5), radius: 2)
-                        .padding(6)
-                }
-            }
-            .overlay(alignment: .bottomLeading) {
-                cellBadges(record)
-            }
+            .overlay { cellThumbnail(record) }
+            .overlay(alignment: .topLeading) { selectionMark(isSelected: isSelected) }
+            .overlay(alignment: .bottomLeading) { cellBadges(record) }
             .overlay {
                 if isSelected {
-                    Rectangle()
-                        .strokeBorder(WaslaTheme.accent, lineWidth: 3)
+                    Rectangle().strokeBorder(WaslaTheme.accent, lineWidth: 3)
                 }
             }
             .clipped()
             .contentShape(Rectangle())
-            .onTapGesture {
-                if isSelecting {
-                    if isSelected { selection.remove(record.id) }
-                    else { selection.insert(record.id) }
-                } else if !isBusy {
-                    openEditor(record)
-                }
-            }
-            .contextMenu {
-                Button { openEditor(record) } label: {
-                    Label("تعديل", systemImage: "slider.horizontal.3")
-                }
-                .disabled(!record.hasPreview || isBusy)
-                Button {
-                    if isSelected { selection.remove(record.id) }
-                    else { selection.insert(record.id) }
-                } label: {
-                    Label(isSelected ? "إلغاء التحديد" : "تحديد",
-                          systemImage: isSelected ? "xmark.circle" : "checkmark.circle")
-                }
-                Button {
-                    record.isStarred.toggle()
-                    saveContext()
-                } label: {
-                    Label(record.isStarred ? "إزالة النجمة" : "نجمة",
-                          systemImage: record.isStarred ? "star.slash" : "star")
-                }
-                Button {
-                    record.isRejected.toggle()
-                    saveContext()
-                } label: {
-                    Label(record.isRejected ? "إلغاء الرفض" : "رفض",
-                          systemImage: record.isRejected ? "xmark.circle.fill" : "xmark.circle")
-                }
-                Menu {
-                    ForEach(0...5, id: \.self) { value in
-                        Button(value == 0 ? "بدون تقييم" : "تقييم \(value)") {
-                            record.rating = SessionLogic.clampedRating(value)
-                            saveContext()
-                        }
-                    }
-                } label: {
-                    Label(record.rating > 0 ? "التقييم \(record.rating)" : "قيّم",
-                          systemImage: "star.leadinghalf.filled")
-                }
-                Divider()
-                Button(role: .destructive) { moveToTrash(record) } label: {
-                    Label("نقل إلى السلة", systemImage: "trash")
-                }
-            }
+            .onTapGesture { cellTapped(record, isSelected: isSelected) }
+            .contextMenu { cellContextMenu(record, isSelected: isSelected) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(cellAccessibilityLabel(record, isSelected: isSelected))
             .accessibilityHint(isSelecting
@@ -550,8 +468,7 @@ struct MatchView: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(named: "تعديل") { openEditor(record) }
             .accessibilityAction(named: isSelected ? "إلغاء التحديد" : "تحديد") {
-                if isSelected { selection.remove(record.id) }
-                else { selection.insert(record.id) }
+                toggleSelection(record, isSelected: isSelected)
             }
             .accessibilityAction(named: record.isStarred ? "إزالة النجمة" : "نجمة") {
                 record.isStarred.toggle()
@@ -571,6 +488,100 @@ struct MatchView: View {
                     saveContext()
                 }
             }
+    }
+
+    private func toggleSelection(_ record: PhotoRecord, isSelected: Bool) {
+        if isSelected { selection.remove(record.id) }
+        else { selection.insert(record.id) }
+    }
+
+    private func cellTapped(_ record: PhotoRecord, isSelected: Bool) {
+        if isSelecting {
+            toggleSelection(record, isSelected: isSelected)
+        } else if !isBusy {
+            openEditor(record)
+        }
+    }
+
+    @ViewBuilder
+    private func cellThumbnail(_ record: PhotoRecord) -> some View {
+        if let data = thumbnails[record.id], let ui = UIImage(data: data) {
+            Image(uiImage: ui)
+                .resizable()
+                .scaledToFill()
+        } else {
+            VStack(spacing: 5) {
+                Image(systemName: record.hasPreview
+                      ? "photo" : "photo.badge.exclamationmark")
+                    .font(.system(size: 20, weight: .light))
+                Text(record.hasPreview ? "جارٍ تجهيز المصغرة" : "لا معاينة")
+                    .font(.caption2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(WaslaTheme.textSecondary)
+            .padding(6)
+        }
+    }
+
+    @ViewBuilder
+    private func selectionMark(isSelected: Bool) -> some View {
+        if isSelected {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 22))
+                .foregroundStyle(.white, WaslaTheme.accent)
+                .padding(6)
+        } else if isSelecting {
+            Image(systemName: "circle")
+                .font(.system(size: 22))
+                .foregroundStyle(.white.opacity(0.85))
+                .shadow(color: .black.opacity(0.5), radius: 2)
+                .padding(6)
+        }
+    }
+
+    @ViewBuilder
+    private func cellContextMenu(_ record: PhotoRecord,
+                                 isSelected: Bool) -> some View {
+        Button { openEditor(record) } label: {
+            Label("تعديل", systemImage: "slider.horizontal.3")
+        }
+        .disabled(!record.hasPreview || isBusy)
+        Button {
+            toggleSelection(record, isSelected: isSelected)
+        } label: {
+            Label(isSelected ? "إلغاء التحديد" : "تحديد",
+                  systemImage: isSelected ? "xmark.circle" : "checkmark.circle")
+        }
+        Button {
+            record.isStarred.toggle()
+            saveContext()
+        } label: {
+            Label(record.isStarred ? "إزالة النجمة" : "نجمة",
+                  systemImage: record.isStarred ? "star.slash" : "star")
+        }
+        Button {
+            record.isRejected.toggle()
+            saveContext()
+        } label: {
+            Label(record.isRejected ? "إلغاء الرفض" : "رفض",
+                  systemImage: record.isRejected ? "xmark.circle.fill" : "xmark.circle")
+        }
+        Menu {
+            ForEach(0...5, id: \.self) { value in
+                Button(value == 0 ? "بدون تقييم" : "تقييم \(value)") {
+                    record.rating = SessionLogic.clampedRating(value)
+                    saveContext()
+                }
+            }
+        } label: {
+            Label(record.rating > 0 ? "التقييم \(record.rating)" : "قيّم",
+                  systemImage: "star.leadinghalf.filled")
+        }
+        Divider()
+        Button(role: .destructive) { moveToTrash(record) } label: {
+            Label("نقل إلى السلة", systemImage: "trash")
+        }
     }
 
     /// شارات صغيرة أسفل المصغرة: نجمة/تقييم/رفض/صيغة RAW/يحتاج مراجعة.
