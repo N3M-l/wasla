@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 /// لا تحميل لكل شيء بالذاكرة، واستعادة آخر جلسة عند فتح التطبيق.
 struct MatchView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    private var isCompact: Bool { horizontalSizeClass == .compact }
     @Query(sort: \SessionRecord.createdAt) private var sessions: [SessionRecord]
     @Query(sort: \PhotoRecord.importedAt) private var allRecords: [PhotoRecord]
     @AppStorage("wasla.lastSessionID") private var lastSessionID = ""
@@ -38,7 +40,9 @@ struct MatchView: View {
     @State private var pendingDuplicates: [URL] = []
     @State private var showDuplicateChoice = false
 
-    private let columns = [GridItem(.adaptive(minimum: 220), spacing: 16)]
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: isCompact ? 150 : 220), spacing: 16)]
+    }
     private nonisolated static let imageExtensions: Set<String> = [
         "CR2", "CR3", "NEF", "NRW", "ARW", "RAF", "RW2", "ORF", "DNG",
         "JPG", "JPEG", "HEIC", "HEIF", "PNG", "TIFF", "TIF",
@@ -166,106 +170,217 @@ struct MatchView: View {
     // MARK: - شريط الجلسات
 
     private var sessionBar: some View {
-        HStack(spacing: 12) {
-            Menu {
-                ForEach(sessions) { session in
-                    Button {
-                        switchSession(session)
-                    } label: {
-                        if session.id == currentSession?.id {
-                            Label(session.name, systemImage: "checkmark")
-                        } else {
-                            Text(session.name)
-                        }
+        HStack(spacing: isCompact ? 8 : 12) {
+            sessionMenu
+            if !isCompact {
+                Text("\(activeRecords.count) صورة")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if currentSession?.externalFolderName != nil {
+                Button { rescanExternalFolder() } label: {
+                    if isCompact {
+                        Image(systemName: "externaldrive")
+                    } else {
+                        Label("إعادة فحص «\(currentSession?.externalFolderName ?? "")»",
+                              systemImage: "externaldrive")
+                            .lineLimit(1)
                     }
                 }
-                Divider()
-                Button { newSessionName = ""; showNewSession = true } label: {
-                    Label("جلسة جديدة", systemImage: "plus")
-                }
-                Button {
-                    renameText = currentSession?.name ?? ""
-                    showRenameSession = true
-                } label: { Label("إعادة تسمية الحالية", systemImage: "pencil") }
-                Button(role: .destructive) { showDeleteSession = true } label: {
-                    Label("حذف الجلسة الحالية", systemImage: "trash")
-                }
-            } label: {
-                Label(currentSession?.name ?? "لا جلسة", systemImage: "folder")
-                    .font(.title3.bold())
-            }
-            Text("\(activeRecords.count) صورة")
-                .foregroundStyle(.secondary)
-            Spacer()
-            if let name = currentSession?.externalFolderName {
-                Button { rescanExternalFolder() } label: {
-                    Label("إعادة فحص «\(name)»", systemImage: "externaldrive")
-                }
+                .frame(minWidth: 44, minHeight: 44)
                 .disabled(isBusy)
+                .accessibilityLabel("إعادة فحص المجلد الخارجي")
             }
             Button { showTrash = true } label: {
-                Label("السلة (\(trashedRecords.count))", systemImage: "trash")
+                if isCompact {
+                    Label("\(trashedRecords.count)", systemImage: "trash")
+                } else {
+                    Label("السلة (\(trashedRecords.count))", systemImage: "trash")
+                }
             }
+            .lineLimit(1)
+            .frame(minHeight: 44)
+            .accessibilityLabel("سلة المحذوفات")
             Button { showStorage = true } label: {
-                Label("التخزين", systemImage: "internaldrive")
-            }
-            Menu {
-                Button { exportBackup() } label: {
-                    Label("تصدير نسخة احتياطية للجلسة", systemImage: "square.and.arrow.up.on.square")
+                if isCompact {
+                    Image(systemName: "internaldrive")
+                } else {
+                    Label("التخزين", systemImage: "internaldrive")
                 }
-                .disabled(activeRecords.isEmpty && trashedRecords.isEmpty)
-                Button { importKind = .backup; showImporter = true } label: {
-                    Label("استعادة نسخة احتياطية", systemImage: "square.and.arrow.down.on.square")
-                }
-            } label: {
-                Label("النسخ الاحتياطي", systemImage: "archivebox")
             }
-            .disabled(isBusy)
+            .lineLimit(1)
+            .frame(minWidth: 44, minHeight: 44)
+            .accessibilityLabel("التخزين")
+            backupMenu
         }
-        .controlSize(.large)
-        .padding(.horizontal, 16)
+        .controlSize(isCompact ? .regular : .large)
+        .padding(.horizontal, isCompact ? 12 : 16)
         .padding(.vertical, 10)
     }
 
-    private var toolbar: some View {
-        HStack(spacing: 12) {
-            Menu {
-                Button { importKind = .files; showImporter = true } label: {
-                    Label("ملفات صور وRAW", systemImage: "photo.on.rectangle")
+    private var sessionMenu: some View {
+        Menu {
+            ForEach(sessions) { session in
+                Button {
+                    switchSession(session)
+                } label: {
+                    if session.id == currentSession?.id {
+                        Label(session.name, systemImage: "checkmark")
+                    } else {
+                        Text(session.name)
+                    }
                 }
-                Button { importKind = .externalFolder; showImporter = true } label: {
-                    Label("مجلد خارجي (SSD / قارئ ذاكرة)", systemImage: "externaldrive")
+            }
+            Divider()
+            Button { newSessionName = ""; showNewSession = true } label: {
+                Label("جلسة جديدة", systemImage: "plus")
+            }
+            Button {
+                renameText = currentSession?.name ?? ""
+                showRenameSession = true
+            } label: { Label("إعادة تسمية الحالية", systemImage: "pencil") }
+            Button(role: .destructive) { showDeleteSession = true } label: {
+                Label("حذف الجلسة الحالية", systemImage: "trash")
+            }
+        } label: {
+            Label(currentSession?.name ?? "لا جلسة", systemImage: "folder")
+                .font(isCompact ? .headline : .title3.bold())
+                .lineLimit(1)
+        }
+        .frame(minHeight: 44)
+        .accessibilityIdentifier("match-session-menu")
+    }
+
+    private var backupMenu: some View {
+        Menu {
+            Button { exportBackup() } label: {
+                Label("تصدير نسخة احتياطية للجلسة", systemImage: "square.and.arrow.up.on.square")
+            }
+            .disabled(activeRecords.isEmpty && trashedRecords.isEmpty)
+            Button { importKind = .backup; showImporter = true } label: {
+                Label("استعادة نسخة احتياطية", systemImage: "square.and.arrow.down.on.square")
+            }
+        } label: {
+            if isCompact {
+                Image(systemName: "archivebox")
+            } else {
+                Label("النسخ الاحتياطي", systemImage: "archivebox")
+            }
+        }
+        .lineLimit(1)
+        .frame(minWidth: 44, minHeight: 44)
+        .disabled(isBusy)
+        .accessibilityLabel("النسخ الاحتياطي")
+    }
+
+    private var toolbar: some View {
+        Group {
+            if isCompact {
+                compactToolbar
+            } else {
+                regularToolbar
+            }
+        }
+        .padding(.horizontal, isCompact ? 12 : 16)
+        .padding(.vertical, isCompact ? 8 : 16)
+    }
+
+    /// شريط آيفون: أفعال أساسية قصيرة + قائمة فيض للثانوية،
+    /// بلا أي التفاف عمودي للنصوص وأهداف لمس لا تقل عن 44.
+    private var compactToolbar: some View {
+        HStack(spacing: 8) {
+            importMenu(short: true)
+            Button(selection.count == activeRecords.count && !activeRecords.isEmpty ? "إلغاء" : "الكل") {
+                selection = selection.count == activeRecords.count ? [] : Set(activeRecords.map(\.id))
+            }
+            .lineLimit(1)
+            .frame(minHeight: 44)
+            .disabled(activeRecords.isEmpty || isBusy)
+            .accessibilityIdentifier("match-select-all")
+            Menu {
+                Menu {
+                    ForEach(PresetLibrary.all) { preset in
+                        Button(preset.name) { applyPresetToSelection(preset) }
+                    }
+                } label: {
+                    Label("بريست على المحدد (\(selection.count))", systemImage: "wand.and.stars")
+                }
+                Button { applyAutoToSelection() } label: {
+                    Label("أوتو على المحدد", systemImage: "sparkles")
                 }
             } label: {
-                Label("استيراد", systemImage: "square.and.arrow.down")
+                Image(systemName: "ellipsis.circle")
+                    .font(.title3)
             }
-            .disabled(isBusy || currentSession == nil)
+            .frame(minWidth: 44, minHeight: 44)
+            .disabled(selection.isEmpty || isBusy)
+            .accessibilityIdentifier("match-overflow")
+            .accessibilityLabel("أفعال إضافية: بريست وأوتو")
+            Spacer(minLength: 4)
+            Button { exportSelection() } label: {
+                Label("مشاركة (\(selection.count))", systemImage: "square.and.arrow.up")
+                    .lineLimit(1)
+            }
+            .buttonStyle(.borderedProminent)
+            .frame(minHeight: 44)
+            .disabled(selection.isEmpty || isBusy)
+            .accessibilityIdentifier("match-export")
+        }
+        .font(.body)
+    }
+
+    private var regularToolbar: some View {
+        HStack(spacing: 12) {
+            importMenu(short: false)
             Button(selection.count == activeRecords.count && !activeRecords.isEmpty ? "إلغاء التحديد" : "تحديد الكل") {
                 selection = selection.count == activeRecords.count ? [] : Set(activeRecords.map(\.id))
             }
+            .lineLimit(1)
             .disabled(activeRecords.isEmpty || isBusy)
+            .accessibilityIdentifier("match-select-all")
             Menu {
                 ForEach(PresetLibrary.all) { preset in
                     Button(preset.name) { applyPresetToSelection(preset) }
                 }
             } label: {
                 Label("بريست على المحدد (\(selection.count))", systemImage: "wand.and.stars")
+                    .lineLimit(1)
             }
             .disabled(selection.isEmpty || isBusy)
             Button { applyAutoToSelection() } label: {
                 Label("أوتو", systemImage: "sparkles")
+                    .lineLimit(1)
             }
             .disabled(selection.isEmpty || isBusy)
             Spacer()
             Button { exportSelection() } label: {
                 Label("استخراج ومشاركة (\(selection.count))", systemImage: "square.and.arrow.up")
+                    .lineLimit(1)
             }
             .buttonStyle(.borderedProminent)
             .disabled(selection.isEmpty || isBusy)
+            .accessibilityIdentifier("match-export")
         }
         .font(.title3)
         .controlSize(.large)
-        .padding(16)
+    }
+
+    private func importMenu(short: Bool) -> some View {
+        Menu {
+            Button { importKind = .files; showImporter = true } label: {
+                Label("ملفات صور وRAW", systemImage: "photo.on.rectangle")
+            }
+            Button { importKind = .externalFolder; showImporter = true } label: {
+                Label("مجلد خارجي (SSD / قارئ ذاكرة)", systemImage: "externaldrive")
+            }
+        } label: {
+            Label("استيراد", systemImage: "square.and.arrow.down")
+                .lineLimit(1)
+        }
+        .frame(minHeight: 44)
+        .disabled(isBusy || currentSession == nil)
+        .accessibilityIdentifier("match-import")
     }
 
     private var emptyState: some View {
@@ -326,11 +441,12 @@ struct MatchView: View {
                     .font(.caption)
                     .foregroundStyle(record.verificationRaw == PhotoItem.Verification.ok.rawValue ? .green : .orange)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: isCompact ? 4 : 8) {
                 Button(isSelected ? "إلغاء" : "تحديد") {
                     if isSelected { selection.remove(record.id) } else { selection.insert(record.id) }
                 }
-                Button { openEditor(record) } label: { Text("تعديل") }
+                .lineLimit(1)
+                Button { openEditor(record) } label: { Text("تعديل").lineLimit(1) }
                     .disabled(!record.hasPreview || isBusy)
                 Spacer()
                 Button {

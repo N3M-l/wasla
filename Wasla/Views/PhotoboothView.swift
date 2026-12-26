@@ -57,7 +57,9 @@ struct PhotoboothView: View {
                 } label: {
                     Text("ابدأ")
                         .font(.title)
-                        .frame(width: 260, height: 84)
+                        .lineLimit(1)
+                        .frame(maxWidth: 320, minHeight: 84)
+                        .padding(.horizontal, 32)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(true)

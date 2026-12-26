@@ -33,15 +33,14 @@ struct ShootView: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 16))
 
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 valueButton("الغالق", shutter) { editingValue = .shutter }
                 valueButton("الفتحة", "f/\(String(format: "%.1f", aperture))") { editingValue = .aperture }
                 valueButton("الحساسية", "\(iso)") { editingValue = .iso }
-                Spacer()
                 Button {
                     // الالتقاط معطّل: لا كاميرا موصلة فعليًا بعد.
                 } label: {
-                    Circle().fill(.white).frame(width: 72, height: 72)
+                    Circle().fill(.white).frame(width: 64, height: 64)
                         .overlay(Circle().stroke(.red, lineWidth: 4))
                 }
                 .disabled(true)
@@ -80,10 +79,10 @@ struct ShootView: View {
     private func valueButton(_ title: String, _ value: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 2) {
-                Text(title).font(.caption).foregroundStyle(.secondary)
-                Text(value).font(.title3).monospacedDigit()
+                Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(value).font(.title3).monospacedDigit().lineLimit(1)
             }
-            .frame(minWidth: 110, minHeight: 56)
+            .frame(maxWidth: .infinity, minHeight: 56)
         }
         .buttonStyle(.bordered)
     }

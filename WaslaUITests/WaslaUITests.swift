@@ -26,4 +26,30 @@ final class WaslaUITests: XCTestCase {
                 .waitForExistence(timeout: 5))
         }
     }
+
+    /// شريط أدوات المباراة على عرض ضيق (آيفون) وعريض (آيباد):
+    /// العناصر الأساسية ظاهرة وقابلة للضغط، بلا انكسار أو التفاف عمودي.
+    /// يُشغَّل على محاكي آيفون أيضًا متى شملته خطوة الاختبار في CI.
+    func testMatchToolbarElementsAreVisibleAndHittable() {
+        let app = XCUIApplication()
+        app.launch()
+        let importButton = app.buttons["match-import"].firstMatch
+        XCTAssertTrue(importButton.waitForExistence(timeout: 10),
+                      "زر الاستيراد يجب أن يظهر في شريط المباراة")
+        XCTAssertTrue(importButton.isHittable, "زر الاستيراد يجب أن يكون قابلًا للضغط")
+        XCTAssertGreaterThanOrEqual(importButton.frame.height, 40,
+                                    "هدف لمس الاستيراد أصغر من الحد المريح")
+
+        let exportButton = app.buttons["match-export"].firstMatch
+        XCTAssertTrue(exportButton.waitForExistence(timeout: 5),
+                      "زر المشاركة الأساسي يجب أن يظهر")
+        // معطّل عند غياب التحديد، لكنه ظاهر داخل حدود الشاشة لا كتلة منكسرة
+        XCTAssertTrue(exportButton.frame.width > 44 && exportButton.frame.height >= 40)
+        XCTAssertLessThanOrEqual(exportButton.frame.maxX, app.frame.maxX + 1,
+                                 "زر المشاركة خارج حدود الشاشة")
+
+        let sessionMenu = app.buttons["match-session-menu"].firstMatch
+        XCTAssertTrue(sessionMenu.waitForExistence(timeout: 5))
+        XCTAssertTrue(sessionMenu.isHittable)
+    }
 }

@@ -6,6 +6,8 @@ import SwiftUI
 struct EditorView: View {
     @Binding var photo: PhotoItem
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    private var isCompact: Bool { horizontalSizeClass == .compact }
     @State private var rendered: UIImage?
     @State private var renderTask: Task<Void, Never>?
     @State private var renderGeneration = 0
@@ -15,79 +17,29 @@ struct EditorView: View {
 
     var body: some View {
         NavigationStack {
-            HStack(spacing: 0) {
-                VStack(spacing: 12) {
-                    if let rendered {
-                        Image(uiImage: rendered)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if photo.previewData == nil {
-                        VStack(spacing: 10) {
-                            Image(systemName: "photo.badge.exclamationmark")
-                                .font(.system(size: 44))
-                            Text(WaslaError.noPreview(name: photo.fileName).errorDescription ?? "")
-                                .multilineTextAlignment(.center)
+            Group {
+                if isCompact {
+                    ScrollView {
+                        VStack(spacing: 12) {
+                            imageArea
+                                .frame(height: 300)
+                            presetStrip
+                            controls
                         }
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(16)
                     }
-                    presetStrip
-                }
-                .padding(16)
-
-                Divider()
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        Button {
-                            runAuto()
-                        } label: {
-                            if isAnalyzing {
-                                HStack {
-                                    ProgressView()
-                                    Text("جارٍ التحليل…")
-                                }
-                                .frame(maxWidth: .infinity)
-                            } else {
-                                Label("أوتو — إضاءة ولون وزاوية", systemImage: "sparkles")
-                                    .frame(maxWidth: .infinity)
-                            }
+                } else {
+                    HStack(spacing: 0) {
+                        VStack(spacing: 12) {
+                            imageArea
+                            presetStrip
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .disabled(isAnalyzing || photo.previewData == nil)
-
-                        group("الإضاءة") {
-                            slider("التعريض", \.exposure, -3...3)
-                            slider("التباين", \.contrast, -100...100)
-                            slider("الإضاءات", \.highlights, -100...100)
-                            slider("الظلال", \.shadows, -100...100)
-                        }
-                        group("اللون") {
-                            slider("حرارة اللون", \.temperature, -2000...2000)
-                            slider("الصبغة", \.tint, -100...100)
-                            slider("الحيوية", \.vibrance, -100...100)
-                            slider("التشبع", \.saturation, -100...100)
-                        }
-                        group("التفاصيل") {
-                            slider("الوضوح", \.clarity, -100...100)
-                            slider("إزالة الضباب", \.dehaze, -100...100)
-                            slider("الحدة", \.sharpness, 0...100)
-                            slider("تقليل النويز", \.noiseReduction, 0...100)
-                            slider("تسوية الأفق", \.straighten, -15...15)
-                        }
-                        Button("إرجاع للأصل", role: .destructive) {
-                            photo.edit = EditSettings()
-                            photo.appliedPresetName = nil
-                        }
-                        .controlSize(.large)
+                        .padding(16)
+                        Divider()
+                        ScrollView { controls.padding(16) }
+                            .frame(width: 340)
                     }
-                    .padding(16)
                 }
-                .frame(width: 340)
             }
             .navigationTitle(photo.fileName)
             .toolbar {
@@ -112,13 +64,87 @@ struct EditorView: View {
         }
     }
 
+
+    private var imageArea: some View {
+        Group {
+            if let rendered {
+                Image(uiImage: rendered)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if photo.previewData == nil {
+                VStack(spacing: 10) {
+                    Image(systemName: "photo.badge.exclamationmark")
+                        .font(.system(size: 44))
+                    Text(WaslaError.noPreview(name: photo.fileName).errorDescription ?? "")
+                        .multilineTextAlignment(.center)
+                }
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Button {
+                runAuto()
+            } label: {
+                if isAnalyzing {
+                    HStack {
+                        ProgressView()
+                        Text("جارٍ التحليل…").lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                } else {
+                    Label("أوتو — إضاءة ولون وزاوية", systemImage: "sparkles")
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(isAnalyzing || photo.previewData == nil)
+
+            group("الإضاءة") {
+                slider("التعريض", \.exposure, -3...3)
+                slider("التباين", \.contrast, -100...100)
+                slider("الإضاءات", \.highlights, -100...100)
+                slider("الظلال", \.shadows, -100...100)
+            }
+            group("اللون") {
+                slider("حرارة اللون", \.temperature, -2000...2000)
+                slider("الصبغة", \.tint, -100...100)
+                slider("الحيوية", \.vibrance, -100...100)
+                slider("التشبع", \.saturation, -100...100)
+            }
+            group("التفاصيل") {
+                slider("الوضوح", \.clarity, -100...100)
+                slider("إزالة الضباب", \.dehaze, -100...100)
+                slider("الحدة", \.sharpness, 0...100)
+                slider("تقليل النويز", \.noiseReduction, 0...100)
+                slider("تسوية الأفق", \.straighten, -15...15)
+            }
+            Button("إرجاع للأصل", role: .destructive) {
+                photo.edit = EditSettings()
+                photo.appliedPresetName = nil
+            }
+            .controlSize(.large)
+            .frame(minHeight: 44)
+        }
+    }
+
     private var presetStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 ForEach(PresetLibrary.all) { preset in
-                    Button(preset.name) {
+                    Button {
                         photo.edit = preset.edit
                         photo.appliedPresetName = preset.name
+                    } label: {
+                        Text(preset.name).lineLimit(1)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
