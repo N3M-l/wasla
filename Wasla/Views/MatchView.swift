@@ -445,21 +445,7 @@ struct MatchView: View {
 
     private func cell(_ record: PhotoRecord) -> some View {
         let isSelected = selection.contains(record.id)
-        return Rectangle()
-            .fill(WaslaTheme.panelElevated)
-            .aspectRatio(1, contentMode: .fit)
-            .overlay { cellThumbnail(record) }
-            .overlay(alignment: .topLeading) { selectionMark(isSelected: isSelected) }
-            .overlay(alignment: .bottomLeading) { cellBadges(record) }
-            .overlay {
-                if isSelected {
-                    Rectangle().strokeBorder(WaslaTheme.accent, lineWidth: 3)
-                }
-            }
-            .clipped()
-            .contentShape(Rectangle())
-            .onTapGesture { cellTapped(record, isSelected: isSelected) }
-            .contextMenu { cellContextMenu(record, isSelected: isSelected) }
+        return cellBody(record, isSelected: isSelected)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(cellAccessibilityLabel(record, isSelected: isSelected))
             .accessibilityHint(isSelecting
@@ -488,6 +474,25 @@ struct MatchView: View {
                     saveContext()
                 }
             }
+    }
+
+    private func cellBody(_ record: PhotoRecord,
+                          isSelected: Bool) -> some View {
+        Rectangle()
+            .fill(WaslaTheme.panelElevated)
+            .aspectRatio(1, contentMode: .fit)
+            .overlay { cellThumbnail(record) }
+            .overlay(alignment: .topLeading) { selectionMark(isSelected: isSelected) }
+            .overlay(alignment: .bottomLeading) { cellBadges(record) }
+            .overlay {
+                if isSelected {
+                    Rectangle().strokeBorder(WaslaTheme.accent, lineWidth: 3)
+                }
+            }
+            .clipped()
+            .contentShape(Rectangle())
+            .onTapGesture { cellTapped(record, isSelected: isSelected) }
+            .contextMenu { cellContextMenu(record, isSelected: isSelected) }
     }
 
     private func toggleSelection(_ record: PhotoRecord, isSelected: Bool) {
