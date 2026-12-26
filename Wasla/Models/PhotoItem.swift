@@ -23,7 +23,7 @@ struct EditSettings: Equatable, Codable, Sendable {
 }
 
 struct PhotoItem: Identifiable, Equatable, Sendable {
-    let id = UUID()
+    var id = UUID()
     var fileName: String
     var format: String              // CR2 / NEF / ARW / RAF / RW2 / ORF / DNG / JPEG ...
     var fileSize: Int64
@@ -37,6 +37,11 @@ struct PhotoItem: Identifiable, Equatable, Sendable {
     var thumbnailData: Data?
     var isStarred = false
     var isRejected = false
+    var rating = 0
+    /// بصمة محتوى لكشف المكررات، ومسار الأصل المنسوخ داخل تخزين التطبيق.
+    var fingerprint = ""
+    var relativePath = ""
+    var hasPreview = false
     var edit = EditSettings()
     var appliedPresetName: String?
     /// نتيجة التحقق بعد تطبيق بريست جماعي.

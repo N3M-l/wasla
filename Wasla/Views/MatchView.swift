@@ -1,13 +1,19 @@
 import SwiftUI
+import SwiftData
 import UniformTypeIdentifiers
 
-/// وضع المباراة: يستقبل ← يعدّل ← يرسل.
-/// كل معالجة ثقيلة خارج الواجهة، قابلة للإلغاء، ونتائج العمليات
-/// القديمة تُهمل برقم جيل حتى لا تطغى على تعديل أحدث.
+/// وضع المباراة بجلسات محفوظة: يستقبل ← يعدّل ← يرسل.
+/// الصور والتعديلات والتقييمات في SwiftData، والأصول منسوخة على القرص
+/// في تخزين التطبيق المنظم بالجلسة، والمعاينات والمصغرات كاش قرص —
+/// لا تحميل لكل شيء بالذاكرة، واستعادة آخر جلسة عند فتح التطبيق.
 struct MatchView: View {
-    @State private var photos: [PhotoItem] = []
+    @Environment(\.modelContext) private var modelContext
+    @Query(sort: \SessionRecord.createdAt) private var sessions: [SessionRecord]
+    @Query(sort: \PhotoRecord.importedAt) private var allRecords: [PhotoRecord]
+    @AppStorage("wasla.lastSessionID") private var lastSessionID = ""
+
     @State private var selection: Set<UUID> = []
-    @State private var showImporter = false
+    @State private var thumbnails: [UUID: Data] = [:]
     @State private var editingPhoto: PhotoItem?
     @State private var shareURLs: [URL] = []
     @State private var showShare = false
@@ -18,19 +24,56 @@ struct MatchView: View {
     @State private var operationTask: Task<Void, Never>?
     @State private var operationGeneration = 0
 
+    private enum ImportKind { case files, externalFolder, backup }
+    @State private var importKind: ImportKind = .files
+    @State private var showImporter = false
+
+    @State private var showNewSession = false
+    @State private var newSessionName = ""
+    @State private var showRenameSession = false
+    @State private var renameText = ""
+    @State private var showDeleteSession = false
+    @State private var showTrash = false
+    @State private var showStorage = false
+    @State private var pendingDuplicates: [URL] = []
+    @State private var showDuplicateChoice = false
+
     private let columns = [GridItem(.adaptive(minimum: 220), spacing: 16)]
+    private static let imageExtensions: Set<String> = [
+        "CR2", "CR3", "NEF", "NRW", "ARW", "RAF", "RW2", "ORF", "DNG",
+        "JPG", "JPEG", "HEIC", "HEIF", "PNG", "TIFF", "TIF",
+    ]
+
+    private var currentSession: SessionRecord? {
+        sessions.first { $0.id.uuidString == lastSessionID } ?? sessions.last
+    }
+
+    private var sessionRecords: [PhotoRecord] {
+        guard let session = currentSession else { return [] }
+        return allRecords.filter { $0.sessionID == session.id }
+    }
+
+    private var activeRecords: [PhotoRecord] {
+        sessionRecords.filter { !$0.isTrashed }
+    }
+
+    private var trashedRecords: [PhotoRecord] {
+        sessionRecords.filter { $0.isTrashed }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
+            sessionBar
+            Divider()
             toolbar
             Divider()
-            if photos.isEmpty {
+            if activeRecords.isEmpty {
                 emptyState
             } else {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 16) {
-                        ForEach(photos) { photo in
-                            cell(photo)
+                        ForEach(activeRecords) { record in
+                            cell(record)
                         }
                     }
                     .padding(16)
@@ -54,47 +97,153 @@ struct MatchView: View {
             }
         }
         .navigationTitle("المباراة")
+        .onAppear { ensureSession() }
+        .task(id: activeRecords.map(\.id)) { await loadThumbnails() }
         .fileImporter(isPresented: $showImporter,
-                      allowedContentTypes: [.image, .rawImage],
-                      allowsMultipleSelection: true) { result in
+                      allowedContentTypes: importKind == .files ? [.image, .rawImage] : [.folder],
+                      allowsMultipleSelection: importKind == .files) { result in
             switch result {
             case .success(let urls):
-                importFiles(urls)
+                switch importKind {
+                case .files: importFiles(urls, allowDuplicates: false)
+                case .externalFolder: if let url = urls.first { importExternalFolder(url) }
+                case .backup: if let url = urls.first { restoreBackup(from: url) }
+                }
             case .failure(let error):
                 errorMessage = WaslaError.importFailed(reason: error.localizedDescription).errorDescription
             }
         }
         .sheet(item: $editingPhoto) { photo in
-            EditorView(photo: binding(for: photo))
-                .onDisappear { regenerateThumbnail(id: photo.id) }
+            EditorView(photo: Binding(
+                get: { editingPhoto ?? photo },
+                set: { editingPhoto = $0 }
+            ))
+            .onDisappear { persistEditedPhoto() }
         }
-        .sheet(isPresented: $showShare) {
-            ShareSheet(items: shareURLs)
+        .sheet(isPresented: $showShare) { ShareSheet(items: shareURLs) }
+        .sheet(isPresented: $showTrash) {
+            TrashView(records: trashedRecords,
+                      onRestore: restoreFromTrash,
+                      onDeletePermanently: deletePermanently)
         }
+        .sheet(isPresented: $showStorage) { StorageInfoView() }
         .alert("حدث خطأ", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
         )) {
             Button("حسنًا", role: .cancel) { errorMessage = nil }
-        } message: {
-            Text(errorMessage ?? "")
+        } message: { Text(errorMessage ?? "") }
+        .alert("جلسة جديدة", isPresented: $showNewSession) {
+            TextField("اسم الجلسة", text: $newSessionName)
+            Button("إنشاء") { createSession(name: newSessionName) }
+            Button("إلغاء", role: .cancel) {}
+        }
+        .alert("إعادة تسمية الجلسة", isPresented: $showRenameSession) {
+            TextField("الاسم الجديد", text: $renameText)
+            Button("حفظ") { renameCurrentSession() }
+            Button("إلغاء", role: .cancel) {}
+        }
+        .confirmationDialog("حذف الجلسة الحالية وكل صورها المنسوخة داخل التطبيق؟ الأصول الخارجية لا تُمس.",
+                            isPresented: $showDeleteSession, titleVisibility: .visible) {
+            Button("حذف الجلسة نهائيًا", role: .destructive) { deleteCurrentSession() }
+            Button("إلغاء", role: .cancel) {}
+        }
+        .confirmationDialog("وُجدت \(pendingDuplicates.count) صورة مكررة بالبصمة داخل هذه الجلسة. ماذا تريد؟",
+                            isPresented: $showDuplicateChoice, titleVisibility: .visible) {
+            Button("استيرادها رغم التكرار") {
+                let urls = pendingDuplicates
+                pendingDuplicates = []
+                importFiles(urls, allowDuplicates: true)
+            }
+            Button("تخطي المكررات", role: .cancel) {
+                statusMessage = "تُخطيت \(pendingDuplicates.count) صورة مكررة باختيارك"
+                pendingDuplicates = []
+            }
         }
         .onDisappear { operationTask?.cancel() }
     }
 
-    // MARK: - شريط الأدوات
+    // MARK: - شريط الجلسات
+
+    private var sessionBar: some View {
+        HStack(spacing: 12) {
+            Menu {
+                ForEach(sessions) { session in
+                    Button {
+                        switchSession(session)
+                    } label: {
+                        if session.id == currentSession?.id {
+                            Label(session.name, systemImage: "checkmark")
+                        } else {
+                            Text(session.name)
+                        }
+                    }
+                }
+                Divider()
+                Button { newSessionName = ""; showNewSession = true } label: {
+                    Label("جلسة جديدة", systemImage: "plus")
+                }
+                Button {
+                    renameText = currentSession?.name ?? ""
+                    showRenameSession = true
+                } label: { Label("إعادة تسمية الحالية", systemImage: "pencil") }
+                Button(role: .destructive) { showDeleteSession = true } label: {
+                    Label("حذف الجلسة الحالية", systemImage: "trash")
+                }
+            } label: {
+                Label(currentSession?.name ?? "لا جلسة", systemImage: "folder")
+                    .font(.title3.bold())
+            }
+            Text("\(activeRecords.count) صورة")
+                .foregroundStyle(.secondary)
+            Spacer()
+            if let name = currentSession?.externalFolderName {
+                Button { rescanExternalFolder() } label: {
+                    Label("إعادة فحص «\(name)»", systemImage: "externaldrive")
+                }
+                .disabled(isBusy)
+            }
+            Button { showTrash = true } label: {
+                Label("السلة (\(trashedRecords.count))", systemImage: "trash")
+            }
+            Button { showStorage = true } label: {
+                Label("التخزين", systemImage: "internaldrive")
+            }
+            Menu {
+                Button { exportBackup() } label: {
+                    Label("تصدير نسخة احتياطية للجلسة", systemImage: "square.and.arrow.up.on.square")
+                }
+                .disabled(activeRecords.isEmpty && trashedRecords.isEmpty)
+                Button { importKind = .backup; showImporter = true } label: {
+                    Label("استعادة نسخة احتياطية", systemImage: "square.and.arrow.down.on.square")
+                }
+            } label: {
+                Label("النسخ الاحتياطي", systemImage: "archivebox")
+            }
+            .disabled(isBusy)
+        }
+        .controlSize(.large)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
 
     private var toolbar: some View {
         HStack(spacing: 12) {
-            Button { showImporter = true } label: {
-                Label("استيراد RAW", systemImage: "square.and.arrow.down")
+            Menu {
+                Button { importKind = .files; showImporter = true } label: {
+                    Label("ملفات صور وRAW", systemImage: "photo.on.rectangle")
+                }
+                Button { importKind = .externalFolder; showImporter = true } label: {
+                    Label("مجلد خارجي (SSD / قارئ ذاكرة)", systemImage: "externaldrive")
+                }
+            } label: {
+                Label("استيراد", systemImage: "square.and.arrow.down")
             }
-            .disabled(isBusy)
-            Button(selection.count == photos.count && !photos.isEmpty ? "إلغاء التحديد" : "تحديد الكل") {
-                selection = selection.count == photos.count ? [] : Set(photos.map(\.id))
+            .disabled(isBusy || currentSession == nil)
+            Button(selection.count == activeRecords.count && !activeRecords.isEmpty ? "إلغاء التحديد" : "تحديد الكل") {
+                selection = selection.count == activeRecords.count ? [] : Set(activeRecords.map(\.id))
             }
-            .disabled(photos.isEmpty || isBusy)
-
+            .disabled(activeRecords.isEmpty || isBusy)
             Menu {
                 ForEach(PresetLibrary.all) { preset in
                     Button(preset.name) { applyPresetToSelection(preset) }
@@ -103,19 +252,12 @@ struct MatchView: View {
                 Label("بريست على المحدد (\(selection.count))", systemImage: "wand.and.stars")
             }
             .disabled(selection.isEmpty || isBusy)
-
-            Button {
-                applyAutoToSelection()
-            } label: {
+            Button { applyAutoToSelection() } label: {
                 Label("أوتو", systemImage: "sparkles")
             }
             .disabled(selection.isEmpty || isBusy)
-
             Spacer()
-
-            Button {
-                exportSelection()
-            } label: {
+            Button { exportSelection() } label: {
                 Label("استخراج ومشاركة (\(selection.count))", systemImage: "square.and.arrow.up")
             }
             .buttonStyle(.borderedProminent)
@@ -131,9 +273,14 @@ struct MatchView: View {
             Image(systemName: "sportscourt")
                 .font(.system(size: 56))
                 .foregroundStyle(.secondary)
-            Text("استورد صور المباراة أو ملفات RAW لتبدأ")
+            Text("استورد صور المباراة أو ملفات RAW إلى هذه الجلسة")
                 .font(.title3)
-            Button("استيراد") { showImporter = true }
+            Text("تُنسخ الصور إلى تخزين التطبيق وتبقى أصولك الخارجية دون أي تعديل أو حذف، وتُستعاد الجلسة كما هي عند فتح التطبيق.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 480)
+            Button("استيراد") { importKind = .files; showImporter = true }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .disabled(isBusy)
@@ -141,11 +288,11 @@ struct MatchView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func cell(_ photo: PhotoItem) -> some View {
-        let isSelected = selection.contains(photo.id)
+    private func cell(_ record: PhotoRecord) -> some View {
+        let isSelected = selection.contains(record.id)
         return VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .topLeading) {
-                if let data = photo.thumbnailData, let ui = UIImage(data: data) {
+                if let data = thumbnails[record.id], let ui = UIImage(data: data) {
                     Image(uiImage: ui)
                         .resizable()
                         .scaledToFill()
@@ -155,9 +302,9 @@ struct MatchView: View {
                     ZStack {
                         Rectangle().fill(.quaternary).frame(height: 170)
                         VStack(spacing: 6) {
-                            Image(systemName: "photo.badge.exclamationmark")
+                            Image(systemName: record.hasPreview ? "photo" : "photo.badge.exclamationmark")
                                 .font(.title2)
-                            Text("لا معاينة").font(.caption)
+                            Text(record.hasPreview ? "جارٍ تجهيز المصغرة" : "لا معاينة").font(.caption)
                         }
                         .foregroundStyle(.secondary)
                     }
@@ -169,22 +316,54 @@ struct MatchView: View {
                         .padding(8)
                 }
             }
-            Text(photo.fileName).font(.headline).lineLimit(1)
-            Text("\(photo.format) · \(ByteCountFormatter.string(fromByteCount: photo.fileSize, countStyle: .file))")
+            Text(record.fileName).font(.headline).lineLimit(1)
+            Text("\(record.format) · \(ByteCountFormatter.string(fromByteCount: record.fileSize, countStyle: .file))")
                 .font(.caption).foregroundStyle(.secondary)
-            if let preset = photo.appliedPresetName {
-                Label("\(preset) — \(photo.verification.rawValue)",
-                      systemImage: photo.verification == .ok ? "checkmark.seal" : "exclamationmark.triangle")
+            if let preset = record.appliedPresetName {
+                Label("\(preset) — \(record.verificationRaw)",
+                      systemImage: record.verificationRaw == PhotoItem.Verification.ok.rawValue
+                        ? "checkmark.seal" : "exclamationmark.triangle")
                     .font(.caption)
-                    .foregroundStyle(photo.verification == .ok ? .green : .orange)
+                    .foregroundStyle(record.verificationRaw == PhotoItem.Verification.ok.rawValue ? .green : .orange)
             }
-            HStack {
+            HStack(spacing: 8) {
                 Button(isSelected ? "إلغاء" : "تحديد") {
-                    if isSelected { selection.remove(photo.id) } else { selection.insert(photo.id) }
+                    if isSelected { selection.remove(record.id) } else { selection.insert(record.id) }
                 }
+                Button { openEditor(record) } label: { Text("تعديل") }
+                    .disabled(!record.hasPreview || isBusy)
                 Spacer()
-                Button("تعديل") { editingPhoto = photo }
-                    .disabled(photo.previewData == nil)
+                Button {
+                    record.isStarred.toggle()
+                    saveContext()
+                } label: {
+                    Image(systemName: record.isStarred ? "star.fill" : "star")
+                        .foregroundStyle(record.isStarred ? .yellow : .secondary)
+                }
+                .accessibilityLabel("نجمة")
+                Button {
+                    record.isRejected.toggle()
+                    saveContext()
+                } label: {
+                    Image(systemName: record.isRejected ? "xmark.circle.fill" : "xmark.circle")
+                        .foregroundStyle(record.isRejected ? .red : .secondary)
+                }
+                .accessibilityLabel("رفض")
+                Menu {
+                    ForEach(0...5, id: \.self) { value in
+                        Button(value == 0 ? "بدون تقييم" : "تقييم \(value)") {
+                            record.rating = SessionLogic.clampedRating(value)
+                            saveContext()
+                        }
+                    }
+                } label: {
+                    Text(record.rating > 0 ? "★\(record.rating)" : "قيّم")
+                        .font(.callout)
+                }
+                Button(role: .destructive) { moveToTrash(record) } label: {
+                    Image(systemName: "trash")
+                }
+                .accessibilityLabel("نقل إلى السلة")
             }
             .controlSize(.large)
         }
@@ -193,11 +372,92 @@ struct MatchView: View {
         .overlay(RoundedRectangle(cornerRadius: 14)
             .stroke(isSelected ? Color.red : .clear, lineWidth: 3))
         .onTapGesture {
-            if isSelected { selection.remove(photo.id) } else { selection.insert(photo.id) }
+            if isSelected { selection.remove(record.id) } else { selection.insert(record.id) }
         }
     }
 
-    // MARK: - إدارة العمليات: إلغاء وجيل
+    // MARK: - الجلسات
+
+    private func ensureSession() {
+        if sessions.isEmpty {
+            let session = SessionRecord(name: SessionLogic.uniqueSessionName(base: "جلسة", existing: []))
+            modelContext.insert(session)
+            if saveContext() {
+                lastSessionID = session.id.uuidString
+            }
+        } else if currentSession != nil, lastSessionID != currentSession?.id.uuidString {
+            lastSessionID = currentSession?.id.uuidString ?? ""
+        }
+    }
+
+    private func switchSession(_ session: SessionRecord) {
+        lastSessionID = session.id.uuidString
+        selection = []
+        statusMessage = "الجلسة الحالية: «\(session.name)»"
+    }
+
+    private func createSession(name: String) {
+        let unique = SessionLogic.uniqueSessionName(base: name, existing: sessions.map(\.name))
+        let session = SessionRecord(name: unique)
+        modelContext.insert(session)
+        if saveContext() {
+            switchSession(session)
+        }
+    }
+
+    private func renameCurrentSession() {
+        guard let session = currentSession else { return }
+        let clean = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            errorMessage = "اسم الجلسة لا يمكن أن يكون فارغًا."
+            return
+        }
+        session.name = SessionLogic.uniqueSessionName(
+            base: clean, existing: sessions.filter { $0.id != session.id }.map(\.name))
+        session.updatedAt = Date()
+        if saveContext() {
+            statusMessage = "صار اسم الجلسة «\(session.name)»"
+        }
+    }
+
+    private func deleteCurrentSession() {
+        guard let session = currentSession else { return }
+        let records = sessionRecords
+        let sessionID = session.id
+        for record in records {
+            thumbnails[record.id] = nil
+            modelContext.delete(record)
+        }
+        modelContext.delete(session)
+        guard saveContext() else { return }
+        selection = []
+        lastSessionID = sessions.first { $0.id != sessionID }?.id.uuidString ?? ""
+        Task.detached(priority: .utility) {
+            // حذف النسخ داخل التطبيق فقط؛ الأصول الخارجية لا تُمس
+            let dir = StorageLayout.sessionOriginals(sessionID: sessionID)
+                .deletingLastPathComponent()
+            try? FileManager.default.removeItem(at: dir)
+            for record in records {
+                try? FileManager.default.removeItem(at: StorageLayout.previewCacheURL(photoID: record.id))
+                try? FileManager.default.removeItem(at: StorageLayout.thumbnailCacheURL(photoID: record.id))
+            }
+        }
+        statusMessage = "حُذفت الجلسة ونسخها داخل التطبيق — أصولك الخارجية كما هي"
+        ensureSession()
+    }
+
+    @discardableResult
+    private func saveContext() -> Bool {
+        do {
+            try modelContext.save()
+            return true
+        } catch {
+            errorMessage = "تعذّر حفظ البيانات: \(error.localizedDescription). لم يُعرض نجاح وهمي — حاول مجددًا."
+            return false
+        }
+    }
+
+    // MARK: - إدارة العمليات
 
     private func beginOperation() -> Int {
         operationTask?.cancel()
@@ -217,110 +477,351 @@ struct MatchView: View {
         operationGeneration += 1
         isBusy = false
         progressText = ""
-        statusMessage = "أُلغيت العملية — ما اكتمل قبل الإلغاء بقي كما هو"
+        statusMessage = "أُلغيت العملية — ما اكتمل وحُفظ قبل الإلغاء بقي كما هو"
     }
 
     private func isCurrent(_ generation: Int) -> Bool {
         generation == operationGeneration && !Task.isCancelled
     }
 
-    // MARK: - الاستيراد
+    // MARK: - الاستيراد إلى القرص
 
-    private func importFiles(_ urls: [URL]) {
+    private struct ImportedFile: Sendable {
+        var id: UUID
+        var fileName: String
+        var format: String
+        var fileSize: Int64
+        var fingerprint: String
+        var relativePath: String
+        var previewWidth: Double
+        var previewHeight: Double
+        var hasPreview: Bool
+        var thumbnail: Data?
+    }
+
+    private enum ImportOutcome: Sendable {
+        case imported(ImportedFile)
+        case duplicate(URL)
+        case failed
+    }
+
+    private func importFiles(_ urls: [URL], allowDuplicates: Bool) {
+        guard let session = currentSession else { return }
         let generation = beginOperation()
-        let existingPaths = Set(photos.compactMap { $0.originalURL?.path })
+        let sessionID = session.id
+        let existing = Set(sessionRecords.map(\.fingerprint))
         operationTask = Task { @MainActor in
             var tally = OperationTally()
+            var duplicates: [URL] = []
             for (index, url) in urls.enumerated() {
                 guard isCurrent(generation) else { return }
                 progressText = "استيراد \(index + 1) من \(urls.count): \(url.lastPathComponent)"
-                if existingPaths.contains(url.path) {
-                    tally.recordSkipped()
-                    continue
-                }
-                let result = await Task.detached(priority: .userInitiated) {
-                    Self.loadPhoto(url: url)
+                let outcome = await Task.detached(priority: .userInitiated) {
+                    Self.importOne(url: url, sessionID: sessionID,
+                                   existing: existing, allowDuplicates: allowDuplicates)
                 }.value
                 guard isCurrent(generation) else { return }
-                switch result {
-                case .success(let item):
-                    photos.append(item)
-                    if item.previewData == nil {
-                        tally.recordSkipped()
+                switch outcome {
+                case .imported(let file):
+                    let record = PhotoRecord(
+                        id: file.id, sessionID: sessionID, fileName: file.fileName,
+                        format: file.format, fileSize: file.fileSize,
+                        fingerprint: file.fingerprint, relativePath: file.relativePath,
+                        previewWidth: file.previewWidth, previewHeight: file.previewHeight,
+                        hasPreview: file.hasPreview,
+                        editJSON: (try? JSONEncoder().encode(EditSettings())) ?? Data())
+                    modelContext.insert(record)
+                    if saveContext() {
+                        if let thumb = file.thumbnail { thumbnails[file.id] = thumb }
+                        if file.hasPreview { tally.recordSuccess() } else { tally.recordSkipped() }
                     } else {
-                        tally.recordSuccess()
+                        modelContext.delete(record)
+                        tally.recordFailure()
                     }
-                case .failure:
+                case .duplicate(let url):
+                    duplicates.append(url)
+                case .failed:
                     tally.recordFailure()
                 }
             }
+            session.updatedAt = Date()
+            _ = saveContext()
             statusMessage = tally.summary(action: "الاستيراد")
-                + " (المتخطى: مكرر أو بلا معاينة)"
+                + " (المتخطى: بلا معاينة قابلة للعرض)"
             if tally.failed > 0 {
-                errorMessage = "تعذّرت قراءة \(tally.failed) ملف أثناء الاستيراد."
+                errorMessage = "تعذّر استيراد \(tally.failed) ملف. تأكد من بقاء المصدر متاحًا ومن المساحة."
             }
             finishOperation(generation: generation)
+            if !duplicates.isEmpty {
+                pendingDuplicates = duplicates
+                showDuplicateChoice = true
+            }
+            Task.detached(priority: .background) {
+                DiskCache.prune(directory: StorageLayout.previewCache(), capBytes: DiskCache.previewCapBytes)
+                DiskCache.prune(directory: StorageLayout.thumbnailCache(), capBytes: DiskCache.thumbnailCapBytes)
+            }
         }
     }
 
-    /// قراءة ملف واستخراج معاينته ومصغرته — تُنفذ خارج الواجهة.
-    private nonisolated static func loadPhoto(url: URL) -> Result<PhotoItem, WaslaError> {
+    /// نسخ ملف واحد إلى تخزين الجلسة وحساب بصمته واستخراج معاينته.
+    /// الأصل الخارجي يُقرأ فقط ولا يُعدَّل ولا يُحذف.
+    private nonisolated static func importOne(url: URL, sessionID: UUID,
+                                              existing: Set<String>,
+                                              allowDuplicates: Bool) -> ImportOutcome {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let data: Data
+        let fingerprint: String
         do {
-            data = try Data(contentsOf: url)
+            fingerprint = try FileFingerprint.fingerprint(ofFileAt: url)
         } catch {
-            return .failure(.fileReadFailed(name: url.lastPathComponent))
+            return .failed
         }
-        let ext = url.pathExtension.uppercased()
-        var item = PhotoItem(fileName: url.lastPathComponent,
-                             format: ext,
-                             fileSize: Int64(data.count),
-                             originalURL: url)
-        if RawFormat.isRaw(extension: ext) {
-            if let preview = EmbeddedPreviewExtractor.extract(from: data) {
-                item.previewData = preview.data
-                item.previewSize = preview.size
+        if !allowDuplicates, existing.contains(fingerprint) {
+            return .duplicate(url)
+        }
+        let photoID = UUID()
+        let storedName = "\(photoID.uuidString)-\(url.lastPathComponent)"
+        do {
+            let dir = try StorageLayout.ensureDirectory(
+                StorageLayout.sessionOriginals(sessionID: sessionID))
+            let destination = dir.appendingPathComponent(storedName)
+            try FileManager.default.copyItem(at: url, to: destination)
+            // المعاينة من النسخة المنسوخة بذاكرة مماباة لا تحميل كامل
+            let data = try Data(contentsOf: destination, options: [.mappedIfSafe])
+            let ext = url.pathExtension.uppercased()
+            var preview: Data?
+            var previewSize = CGSize.zero
+            if RawFormat.isRaw(extension: ext) {
+                if let extracted = EmbeddedPreviewExtractor.extract(from: data) {
+                    preview = extracted.data
+                    previewSize = extracted.size
+                } else if let ui = UIImage(data: data) {
+                    preview = data
+                    previewSize = ui.size
+                }
             } else if let ui = UIImage(data: data) {
-                item.previewData = data
-                item.previewSize = ui.size
+                preview = data
+                previewSize = ui.size
             }
-        } else {
-            item.previewData = data
-            if let ui = UIImage(data: data) { item.previewSize = ui.size }
+            var thumbnail: Data?
+            if let preview {
+                try StorageLayout.ensureDirectory(StorageLayout.previewCache())
+                try preview.write(to: StorageLayout.previewCacheURL(photoID: photoID),
+                                  options: [.atomic])
+                thumbnail = ImageEditor.thumbnailData(data: preview, edit: EditSettings())
+                if let thumbnail {
+                    try StorageLayout.ensureDirectory(StorageLayout.thumbnailCache())
+                    try thumbnail.write(to: StorageLayout.thumbnailCacheURL(photoID: photoID),
+                                        options: [.atomic])
+                }
+            }
+            let size = Int64(fingerprint.split(separator: ":").first.flatMap { Int64($0) } ?? 0)
+            return .imported(ImportedFile(
+                id: photoID, fileName: url.lastPathComponent, format: ext,
+                fileSize: size, fingerprint: fingerprint,
+                relativePath: StorageLayout.relativePath(sessionID: sessionID, storedFileName: storedName),
+                previewWidth: Double(previewSize.width), previewHeight: Double(previewSize.height),
+                hasPreview: preview != nil, thumbnail: thumbnail))
+        } catch {
+            return .failed
         }
-        if let preview = item.previewData {
-            item.thumbnailData = ImageEditor.thumbnailData(data: preview, edit: item.edit)
-        }
-        return .success(item)
     }
 
-    // MARK: - البريست والأوتو الجماعي
+    // MARK: - مجلد خارجي (SSD / قارئ ذاكرة)
+
+    private func importExternalFolder(_ folder: URL) {
+        guard let session = currentSession else { return }
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+        do {
+            session.externalFolderBookmark = try folder.bookmarkData(
+                options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+            session.externalFolderName = folder.lastPathComponent
+            _ = saveContext()
+        } catch {
+            statusMessage = "استُورد المجلد، لكن تعذّر حفظ مرجع الوصول الدائم إليه: \(error.localizedDescription)"
+        }
+        let urls = Self.enumerateImages(in: folder)
+        if urls.isEmpty {
+            errorMessage = "لا صور مدعومة في المجلد المختار أو مجلداته الفرعية."
+            return
+        }
+        importFiles(urls, allowDuplicates: false)
+    }
+
+    private func rescanExternalFolder() {
+        guard let session = currentSession, let bookmark = session.externalFolderBookmark else { return }
+        var stale = false
+        do {
+            let folder = try URL(resolvingBookmarkData: bookmark, options: [],
+                                 relativeTo: nil, bookmarkDataIsStale: &stale)
+            let scoped = folder.startAccessingSecurityScopedResource()
+            defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+            if stale {
+                session.externalFolderBookmark = try? folder.bookmarkData(
+                    options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+                _ = saveContext()
+            }
+            let urls = Self.enumerateImages(in: folder)
+            if urls.isEmpty {
+                errorMessage = "لا صور مدعومة في المجلد الخارجي الآن. تأكد أن القرص أو القارئ موصّل."
+                return
+            }
+            importFiles(urls, allowDuplicates: false)
+        } catch {
+            errorMessage = "تعذّر الوصول إلى المجلد الخارجي المحفوظ. وصّل القرص أو القارئ ثم حاول، أو اختر المجلد من جديد."
+        }
+    }
+
+    private nonisolated static func enumerateImages(in folder: URL) -> [URL] {
+        guard let enumerator = FileManager.default.enumerator(
+            at: folder, includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]) else { return [] }
+        var urls: [URL] = []
+        for case let file as URL in enumerator {
+            if imageExtensions.contains(file.pathExtension.uppercased()) {
+                urls.append(file)
+            }
+        }
+        return urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    // MARK: - المصغرات والمعاينة عند الطلب
+
+    private func loadThumbnails() async {
+        let missing = activeRecords.filter { thumbnails[$0.id] == nil && $0.hasPreview }
+        guard !missing.isEmpty else { return }
+        let ids = missing.map(\.id)
+        let loaded = await Task.detached(priority: .utility) { () -> [UUID: Data] in
+            var result: [UUID: Data] = [:]
+            for id in ids {
+                if let data = try? Data(contentsOf: StorageLayout.thumbnailCacheURL(photoID: id)) {
+                    result[id] = data
+                }
+            }
+            return result
+        }.value
+        for (id, data) in loaded { thumbnails[id] = data }
+    }
+
+    /// تحميل معاينة صورة من كاش القرص، أو إعادة استخراجها من الأصل المنسوخ.
+    private nonisolated static func loadPreview(recordID: UUID, relativePath: String,
+                                                format: String) -> Data? {
+        if let cached = try? Data(contentsOf: StorageLayout.previewCacheURL(photoID: recordID)) {
+            return cached
+        }
+        let original = StorageLayout.absoluteURL(relativePath: relativePath)
+        guard let data = try? Data(contentsOf: original, options: [.mappedIfSafe]) else { return nil }
+        let preview: Data?
+        if RawFormat.isRaw(extension: format) {
+            preview = EmbeddedPreviewExtractor.extract(from: data)?.data
+                ?? (UIImage(data: data) != nil ? data : nil)
+        } else {
+            preview = UIImage(data: data) != nil ? data : nil
+        }
+        if let preview {
+            try? StorageLayout.ensureDirectory(StorageLayout.previewCache())
+            try? preview.write(to: StorageLayout.previewCacheURL(photoID: recordID), options: [.atomic])
+        }
+        return preview
+    }
+
+    private func photoItem(for record: PhotoRecord, preview: Data?) -> PhotoItem {
+        var item = PhotoItem(fileName: record.fileName, format: record.format,
+                             fileSize: record.fileSize, iso: record.iso,
+                             originalURL: StorageLayout.absoluteURL(relativePath: record.relativePath))
+        item.id = record.id
+        item.previewData = preview
+        item.previewSize = CGSize(width: record.previewWidth, height: record.previewHeight)
+        item.thumbnailData = thumbnails[record.id]
+        item.isStarred = record.isStarred
+        item.isRejected = record.isRejected
+        item.rating = record.rating
+        item.fingerprint = record.fingerprint
+        item.relativePath = record.relativePath
+        item.hasPreview = record.hasPreview
+        item.edit = record.edit
+        item.appliedPresetName = record.appliedPresetName
+        item.verification = PhotoItem.Verification(rawValue: record.verificationRaw) ?? .pending
+        return item
+    }
+
+    private func openEditor(_ record: PhotoRecord) {
+        let id = record.id
+        let path = record.relativePath
+        let format = record.format
+        Task { @MainActor in
+            let preview = await Task.detached(priority: .userInitiated) {
+                Self.loadPreview(recordID: id, relativePath: path, format: format)
+            }.value
+            guard let preview else {
+                errorMessage = WaslaError.noPreview(name: record.fileName).errorDescription
+                return
+            }
+            editingPhoto = photoItem(for: record, preview: preview)
+        }
+    }
+
+    private func persistEditedPhoto() {
+        guard let edited = editingPhoto,
+              let record = allRecords.first(where: { $0.id == edited.id }) else { return }
+        record.edit = edited.edit
+        record.appliedPresetName = edited.appliedPresetName
+        record.isStarred = edited.isStarred
+        record.isRejected = edited.isRejected
+        record.rating = SessionLogic.clampedRating(edited.rating)
+        currentSession?.updatedAt = Date()
+        guard saveContext() else { return }
+        regenerateThumbnail(record: record, preview: edited.previewData, edit: edited.edit)
+    }
+
+    private func regenerateThumbnail(record: PhotoRecord, preview: Data?, edit: EditSettings) {
+        guard let preview else { return }
+        let id = record.id
+        Task { @MainActor in
+            let thumbnail = await Task.detached(priority: .utility) {
+                ImageEditor.thumbnailData(data: preview, edit: edit)
+            }.value
+            guard let thumbnail else { return }
+            thumbnails[id] = thumbnail
+            Task.detached(priority: .background) {
+                try? StorageLayout.ensureDirectory(StorageLayout.thumbnailCache())
+                try? thumbnail.write(to: StorageLayout.thumbnailCacheURL(photoID: id), options: [.atomic])
+            }
+        }
+    }
+
+    // MARK: - البريست والأوتو والتصدير
+
+    private func selectedRecords() -> [PhotoRecord] {
+        activeRecords.filter { selection.contains($0.id) }
+    }
 
     private func applyPresetToSelection(_ preset: Preset) {
         let generation = beginOperation()
-        let targets = photos.filter { selection.contains($0.id) }
+        let targets = selectedRecords()
         operationTask = Task { @MainActor in
             var tally = OperationTally()
-            for (index, target) in targets.enumerated() {
+            for (index, record) in targets.enumerated() {
                 guard isCurrent(generation) else { return }
                 progressText = "بريست «\(preset.name)»: \(index + 1) من \(targets.count)"
-                let outcome = await Task.detached(priority: .userInitiated) {
-                    Self.process(photo: target, edit: preset.edit)
+                let id = record.id, path = record.relativePath, format = record.format
+                let thumbnail = await Task.detached(priority: .userInitiated) { () -> Data? in
+                    guard let preview = Self.loadPreview(recordID: id, relativePath: path, format: format)
+                    else { return nil }
+                    return ImageEditor.thumbnailData(data: preview, edit: preset.edit)
                 }.value
                 guard isCurrent(generation) else { return }
-                guard let i = photos.firstIndex(where: { $0.id == target.id }) else {
-                    tally.recordSkipped()
-                    continue
+                record.edit = preset.edit
+                record.appliedPresetName = preset.name
+                record.verificationRaw = (thumbnail != nil
+                    ? PhotoItem.Verification.ok : .needsReview).rawValue
+                if let thumbnail {
+                    thumbnails[record.id] = thumbnail
+                    writeThumbnailCache(id: record.id, data: thumbnail)
                 }
-                photos[i].edit = preset.edit
-                photos[i].appliedPresetName = preset.name
-                photos[i].verification = outcome.verified ? .ok : .needsReview
-                if let thumbnail = outcome.thumbnail {
-                    photos[i].thumbnailData = thumbnail
-                }
-                if outcome.verified { tally.recordSuccess() } else { tally.recordFailure() }
+                if thumbnail != nil { tally.recordSuccess() } else { tally.recordFailure() }
+                _ = saveContext()
             }
             statusMessage = tally.summary(action: "بريست «\(preset.name)»")
             finishOperation(generation: generation)
@@ -329,69 +830,67 @@ struct MatchView: View {
 
     private func applyAutoToSelection() {
         let generation = beginOperation()
-        let targets = photos.filter { selection.contains($0.id) }
+        let targets = selectedRecords()
         operationTask = Task { @MainActor in
             var tally = OperationTally()
-            for (index, target) in targets.enumerated() {
+            for (index, record) in targets.enumerated() {
                 guard isCurrent(generation) else { return }
                 progressText = "أوتو: \(index + 1) من \(targets.count)"
-                guard let data = target.previewData else {
-                    tally.recordSkipped()
-                    continue
-                }
-                let iso = target.iso
-                let outcome = await Task.detached(priority: .userInitiated) {
-                    let edit = AutoEnhance.analyze(data: data, iso: iso)
-                    return (edit: edit, result: Self.process(photo: target, edit: edit))
+                let id = record.id, path = record.relativePath
+                let format = record.format, iso = record.iso
+                let outcome = await Task.detached(priority: .userInitiated) { () -> (EditSettings, Data?)? in
+                    guard let preview = Self.loadPreview(recordID: id, relativePath: path, format: format)
+                    else { return nil }
+                    let edit = AutoEnhance.analyze(data: preview, iso: iso)
+                    return (edit, ImageEditor.thumbnailData(data: preview, edit: edit))
                 }.value
                 guard isCurrent(generation) else { return }
-                guard let i = photos.firstIndex(where: { $0.id == target.id }) else {
+                guard let outcome else {
                     tally.recordSkipped()
                     continue
                 }
-                photos[i].edit = outcome.edit
-                photos[i].appliedPresetName = "أوتو"
-                photos[i].verification = outcome.result.verified ? .ok : .needsReview
-                if let thumbnail = outcome.result.thumbnail {
-                    photos[i].thumbnailData = thumbnail
+                record.edit = outcome.0
+                record.appliedPresetName = "أوتو"
+                record.verificationRaw = (outcome.1 != nil
+                    ? PhotoItem.Verification.ok : .needsReview).rawValue
+                if let thumbnail = outcome.1 {
+                    thumbnails[record.id] = thumbnail
+                    writeThumbnailCache(id: record.id, data: thumbnail)
+                    tally.recordSuccess()
+                } else {
+                    tally.recordFailure()
                 }
-                if outcome.result.verified { tally.recordSuccess() } else { tally.recordFailure() }
+                _ = saveContext()
             }
             statusMessage = tally.summary(action: "الأوتو")
             finishOperation(generation: generation)
         }
     }
 
-    /// تحقق ومصغرة في الخلفية: المعاينة موجودة، أبعادها سليمة،
-    /// والمحرك يرسم التعديل فعلًا (المصغرة دليل الرسم وتعكس التعديل).
-    private nonisolated static func process(photo: PhotoItem, edit: EditSettings)
-        -> (verified: Bool, thumbnail: Data?) {
-        guard let data = photo.previewData, photo.previewSize.width > 0 else {
-            return (false, nil)
+    private func writeThumbnailCache(id: UUID, data: Data) {
+        Task.detached(priority: .background) {
+            try? StorageLayout.ensureDirectory(StorageLayout.thumbnailCache())
+            try? data.write(to: StorageLayout.thumbnailCacheURL(photoID: id), options: [.atomic])
         }
-        let thumbnail = ImageEditor.thumbnailData(data: data, edit: edit)
-        return (thumbnail != nil, thumbnail)
     }
-
-    // MARK: - التصدير
 
     private func exportSelection() {
         let generation = beginOperation()
-        let targets = photos.filter { selection.contains($0.id) }
+        let targets = selectedRecords()
         operationTask = Task { @MainActor in
             var tally = OperationTally()
             var urls: [URL] = []
             var firstError: WaslaError?
-            for (index, target) in targets.enumerated() {
+            for (index, record) in targets.enumerated() {
                 guard isCurrent(generation) else { return }
-                progressText = "تصدير \(index + 1) من \(targets.count): \(target.fileName)"
-                if target.previewData == nil {
-                    tally.recordSkipped()
-                    continue
-                }
-                let result = await Task.detached(priority: .userInitiated) {
-                    Result { try ExportService.exportEdited(target) }
-                        .mapError { ($0 as? WaslaError) ?? .exportFailed(name: target.fileName) }
+                progressText = "تصدير \(index + 1) من \(targets.count): \(record.fileName)"
+                let id = record.id, path = record.relativePath, format = record.format
+                let item = photoItem(for: record, preview: nil)
+                let result = await Task.detached(priority: .userInitiated) { () -> Result<URL, WaslaError> in
+                    var photo = item
+                    photo.previewData = Self.loadPreview(recordID: id, relativePath: path, format: format)
+                    return Result { try ExportService.exportEdited(photo) }
+                        .mapError { ($0 as? WaslaError) ?? .exportFailed(name: photo.fileName) }
                 }.value
                 guard isCurrent(generation) else { return }
                 switch result {
@@ -405,42 +904,294 @@ struct MatchView: View {
             }
             shareURLs = urls
             statusMessage = tally.summary(action: "التصدير")
-            if let firstError {
-                errorMessage = firstError.errorDescription
-            }
+            if let firstError { errorMessage = firstError.errorDescription }
             finishOperation(generation: generation)
             if !urls.isEmpty { showShare = true }
         }
     }
 
-    // MARK: - المصغرات
+    // MARK: - السلة
 
-    /// إعادة توليد مصغرة صورة بعد تعديلها في المحرر، في الخلفية،
-    /// ولا تُطبق النتيجة إن تغيّر التعديل أثناء التوليد.
-    private func regenerateThumbnail(id: UUID) {
-        guard let photo = photos.first(where: { $0.id == id }),
-              let data = photo.previewData else { return }
-        let edit = photo.edit
-        Task { @MainActor in
-            let thumbnail = await Task.detached(priority: .utility) {
-                ImageEditor.thumbnailData(data: data, edit: edit)
-            }.value
-            guard let thumbnail,
-                  let i = photos.firstIndex(where: { $0.id == id }),
-                  photos[i].edit == edit else { return }
-            photos[i].thumbnailData = thumbnail
+    private func moveToTrash(_ record: PhotoRecord) {
+        record.trashedAt = Date()
+        selection.remove(record.id)
+        if saveContext() {
+            statusMessage = "نُقلت «\(record.fileName)» إلى السلة — يمكن استعادتها"
         }
     }
 
-    private func binding(for photo: PhotoItem) -> Binding<PhotoItem> {
-        Binding(
-            get: { photos.first(where: { $0.id == photo.id }) ?? photo },
-            set: { newValue in
-                if let i = photos.firstIndex(where: { $0.id == newValue.id }) {
-                    photos[i] = newValue
+    private func restoreFromTrash(_ record: PhotoRecord) {
+        record.trashedAt = nil
+        if saveContext() {
+            statusMessage = "استُعيدت «\(record.fileName)» من السلة"
+        }
+    }
+
+    private func deletePermanently(_ record: PhotoRecord) {
+        let id = record.id
+        let relativePath = record.relativePath
+        modelContext.delete(record)
+        guard saveContext() else { return }
+        thumbnails[id] = nil
+        Task.detached(priority: .utility) {
+            try? FileManager.default.removeItem(at: StorageLayout.absoluteURL(relativePath: relativePath))
+            try? FileManager.default.removeItem(at: StorageLayout.previewCacheURL(photoID: id))
+            try? FileManager.default.removeItem(at: StorageLayout.thumbnailCacheURL(photoID: id))
+        }
+        statusMessage = "حُذفت النسخة داخل التطبيق نهائيًا — الأصل الخارجي لم يُمس"
+    }
+
+    // MARK: - النسخ الاحتياطي والاستعادة
+
+    private func exportBackup() {
+        guard let session = currentSession else { return }
+        let generation = beginOperation()
+        progressText = "تجهيز النسخة الاحتياطية…"
+        let photos = sessionRecords.map { record in
+            BackupService.ManifestPhoto(
+                id: record.id, fileName: record.fileName, format: record.format,
+                fileSize: record.fileSize, iso: record.iso,
+                fingerprint: record.fingerprint,
+                storedName: "\(record.id.uuidString)-\(record.fileName)",
+                previewWidth: record.previewWidth, previewHeight: record.previewHeight,
+                hasPreview: record.hasPreview, edit: record.edit,
+                appliedPresetName: record.appliedPresetName,
+                verificationRaw: record.verificationRaw,
+                isStarred: record.isStarred, isRejected: record.isRejected,
+                rating: record.rating, trashed: record.isTrashed)
+        }
+        let manifest = BackupService.Manifest(
+            version: BackupService.currentVersion, sessionName: session.name,
+            createdAt: Date(), photos: photos)
+        let paths = Dictionary(uniqueKeysWithValues: sessionRecords.map { ($0.id, $0.relativePath) })
+        let folderName = "Wasla-Backup-\(session.name)"
+        operationTask = Task { @MainActor in
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<URL, WaslaError> in
+                let destination = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(folderName, isDirectory: true)
+                try? FileManager.default.removeItem(at: destination)
+                do {
+                    let url = try BackupService.writeArchive(
+                        manifest: manifest, destination: destination) { photo in
+                        paths[photo.id].map { StorageLayout.absoluteURL(relativePath: $0) }
+                    }
+                    return .success(url)
+                } catch let error as WaslaError {
+                    return .failure(error)
+                } catch {
+                    return .failure(.fileWriteFailed(name: folderName))
+                }
+            }.value
+            guard isCurrent(generation) else { return }
+            finishOperation(generation: generation)
+            switch result {
+            case .success(let url):
+                shareURLs = [url]
+                showShare = true
+                statusMessage = "جهزت النسخة الاحتياطية وتحققت من بصمات ملفاتها — اختر مكان حفظها"
+            case .failure(let error):
+                errorMessage = error.errorDescription
+            }
+        }
+    }
+
+    private func restoreBackup(from folder: URL) {
+        let generation = beginOperation()
+        progressText = "التحقق من النسخة الاحتياطية…"
+        operationTask = Task { @MainActor in
+            let scoped = folder.startAccessingSecurityScopedResource()
+            defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+            let verified = await Task.detached(priority: .userInitiated) { () -> Result<BackupService.Manifest, WaslaError> in
+                let inner = folder.startAccessingSecurityScopedResource()
+                defer { if inner { folder.stopAccessingSecurityScopedResource() } }
+                do {
+                    return .success(try BackupService.readAndVerifyArchive(at: folder))
+                } catch let error as WaslaError {
+                    return .failure(error)
+                } catch {
+                    return .failure(.importFailed(reason: error.localizedDescription))
+                }
+            }.value
+            guard isCurrent(generation) else { return }
+            switch verified {
+            case .failure(let error):
+                finishOperation(generation: generation)
+                errorMessage = error.errorDescription
+            case .success(let manifest):
+                progressText = "استعادة الجلسة كجلسة جديدة…"
+                let name = SessionLogic.uniqueSessionName(
+                    base: "\(manifest.sessionName) (مستعادة)", existing: sessions.map(\.name))
+                let session = SessionRecord(name: name)
+                modelContext.insert(session)
+                var inserted: [PhotoRecord] = []
+                var failed = false
+                for photo in manifest.photos {
+                    guard isCurrent(generation) else { return }
+                    let newID = UUID()
+                    let storedName = "\(newID.uuidString)-\(photo.fileName)"
+                    let source = folder.appendingPathComponent(BackupService.filesFolder)
+                        .appendingPathComponent(photo.storedName)
+                    let sessionID = session.id
+                    let copied = await Task.detached(priority: .userInitiated) { () -> Bool in
+                        let inner = folder.startAccessingSecurityScopedResource()
+                        defer { if inner { folder.stopAccessingSecurityScopedResource() } }
+                        do {
+                            let dir = try StorageLayout.ensureDirectory(
+                                StorageLayout.sessionOriginals(sessionID: sessionID))
+                            try FileManager.default.copyItem(
+                                at: source, to: dir.appendingPathComponent(storedName))
+                            return true
+                        } catch {
+                            return false
+                        }
+                    }.value
+                    guard copied else { failed = true; break }
+                    let record = PhotoRecord(
+                        id: newID, sessionID: session.id, fileName: photo.fileName,
+                        format: photo.format, fileSize: photo.fileSize, iso: photo.iso,
+                        fingerprint: photo.fingerprint,
+                        relativePath: StorageLayout.relativePath(
+                            sessionID: session.id, storedFileName: storedName),
+                        previewWidth: photo.previewWidth, previewHeight: photo.previewHeight,
+                        hasPreview: photo.hasPreview,
+                        editJSON: (try? JSONEncoder().encode(photo.edit)) ?? Data(),
+                        appliedPresetName: photo.appliedPresetName,
+                        verificationRaw: photo.verificationRaw,
+                        isStarred: photo.isStarred, isRejected: photo.isRejected,
+                        rating: SessionLogic.clampedRating(photo.rating),
+                        trashedAt: photo.trashed ? Date() : nil)
+                    modelContext.insert(record)
+                    inserted.append(record)
+                }
+                if failed || !saveContext() {
+                    // تراجع كامل: لا جلسة نصف مستعادة
+                    for record in inserted { modelContext.delete(record) }
+                    modelContext.delete(session)
+                    _ = saveContext()
+                    let sessionID = session.id
+                    Task.detached(priority: .utility) {
+                        let dir = StorageLayout.sessionOriginals(sessionID: sessionID)
+                            .deletingLastPathComponent()
+                        try? FileManager.default.removeItem(at: dir)
+                    }
+                    finishOperation(generation: generation)
+                    errorMessage = "فشلت الاستعادة أثناء النسخ، ولم تُنشأ جلسة ناقصة. جلساتك الحالية كما هي."
+                    return
+                }
+                finishOperation(generation: generation)
+                switchSession(session)
+                statusMessage = "استُعيدت «\(manifest.sessionName)» كجلسة جديدة بعد التحقق من بصمات \(manifest.photos.count) ملف"
+            }
+        }
+    }
+}
+
+/// سلة المحذوفات: استعادة أو حذف نهائي صريح من هنا فقط.
+struct TrashView: View {
+    let records: [PhotoRecord]
+    let onRestore: (PhotoRecord) -> Void
+    let onDeletePermanently: (PhotoRecord) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var pendingDelete: PhotoRecord?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if records.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "trash").font(.system(size: 44))
+                        Text("السلة فارغة").font(.title3)
+                    }
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(records) { record in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(record.fileName).font(.headline).lineLimit(1)
+                                Text("\(record.format) · \(ByteCountFormatter.string(fromByteCount: record.fileSize, countStyle: .file))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("استعادة") { onRestore(record) }
+                            Button("حذف نهائي", role: .destructive) { pendingDelete = record }
+                        }
+                        .controlSize(.large)
+                    }
                 }
             }
-        )
+            .navigationTitle("سلة المحذوفات")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("تم") { dismiss() }
+                }
+            }
+            .confirmationDialog("حذف نسخة «\(pendingDelete?.fileName ?? "")» داخل التطبيق نهائيًا؟ الأصل الخارجي لا يُمس.",
+                                isPresented: Binding(
+                                    get: { pendingDelete != nil },
+                                    set: { if !$0 { pendingDelete = nil } }),
+                                titleVisibility: .visible) {
+                Button("حذف نهائي", role: .destructive) {
+                    if let record = pendingDelete { onDeletePermanently(record) }
+                    pendingDelete = nil
+                }
+                Button("إلغاء", role: .cancel) { pendingDelete = nil }
+            }
+        }
+    }
+}
+
+/// عرض مساحة تخزين التطبيق والجهاز بأرقام حقيقية من القرص.
+struct StorageInfoView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var appBytes: Int64?
+    @State private var cacheBytes: Int64?
+    @State private var freeBytes: Int64?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                row("تخزين وَصلة كاملًا", appBytes)
+                row("كاش المعاينات والمصغرات", cacheBytes)
+                row("المساحة المتاحة على الجهاز", freeBytes)
+                Text("الكاش قابل لإعادة التوليد ويُنظَّف تلقائيًا عند تجاوز حده. أصولك المنسوخة داخل الجلسات لا تُحذف إلا بحذفك الصورة نهائيًا من السلة أو حذف الجلسة.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .navigationTitle("التخزين")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("تم") { dismiss() }
+                }
+            }
+            .task {
+                let sizes = await Task.detached(priority: .utility) { () -> (Int64, Int64, Int64?) in
+                    let app = StorageLayout.directorySize(StorageLayout.root)
+                    let cache = StorageLayout.directorySize(StorageLayout.previewCache())
+                        + StorageLayout.directorySize(StorageLayout.thumbnailCache())
+                    return (app, cache, StorageLayout.deviceFreeBytes())
+                }.value
+                appBytes = sizes.0
+                cacheBytes = sizes.1
+                freeBytes = sizes.2
+            }
+        }
+    }
+
+    private func row(_ title: String, _ bytes: Int64?) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            if let bytes {
+                Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            } else {
+                ProgressView()
+            }
+        }
+        .font(.title3)
+        .frame(minHeight: 44)
     }
 }
 
