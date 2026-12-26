@@ -1,0 +1,90 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate app icons (binaries not in repo snapshot)
+        run: |
+          ICONDIR=Wasla/Assets.xcassets/AppIcon.appiconset
+          cat .github/icon-parts/part-*.b64 | base64 -D -o "$ICONDIR/icon-1024.png"
+          for s in 20 29 40 58 60 76 80 87 120 152 167 180; do
+            sips -z $s $s "$ICONDIR/icon-1024.png" --out "$ICONDIR/icon-$s.png" >/dev/null
+          done
+          ls -lh "$ICONDIR"
+
+      - name: Install XcodeGen and generate project
+        run: |
+          set -o pipefail
+          { which xcodegen || brew install xcodegen; xcodegen generate; ls -la; } 2>&1 | tee build.log
+
+      - name: Build (unsigned)
+        id: build
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Wasla.xcodeproj \
+            -scheme Wasla \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee -a build.log
+
+      - name: Package IPA
+        if: success()
+        run: |
+          APP=$(find build/DerivedData -name "Wasla.app" -path "*Release-iphoneos*" | head -1)
+          echo "App: $APP"
+          test -n "$APP"
+          rm -rf Payload Wasla-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry Wasla-unsigned.ipa Payload
+          ls -lh Wasla-unsigned.ipa
+          shasum -a 256 Wasla-unsigned.ipa
+
+      - name: Upload IPA artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wasla-unsigned-ipa
+          path: Wasla-unsigned.ipa
+
+      - name: Publish result to ipa-artifact branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf /tmp/out && mkdir -p /tmp/out/ipa-chunks
+          if [ -f Wasla-unsigned.ipa ]; then
+            echo success > /tmp/out/status.txt
+            shasum -a 256 Wasla-unsigned.ipa > /tmp/out/sha256.txt
+            wc -c < Wasla-unsigned.ipa > /tmp/out/size.txt
+            base64 -i Wasla-unsigned.ipa | tr -d '\n' > /tmp/out/ipa.b64
+            split -b 400000 /tmp/out/ipa.b64 /tmp/out/ipa-chunks/part-
+            rm /tmp/out/ipa.b64
+            ls /tmp/out/ipa-chunks | wc -l > /tmp/out/chunks.txt
+          else
+            echo failure > /tmp/out/status.txt
+          fi
+          tail -c 300000 build.log > /tmp/out/build-log.txt 2>/dev/null || echo "no log" > /tmp/out/build-log.txt
+          cd /tmp/out
+          git init -q -b ipa-artifact
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "build result ${{ github.sha }}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" ipa-artifact
