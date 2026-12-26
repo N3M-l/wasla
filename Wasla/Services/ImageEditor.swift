@@ -74,13 +74,13 @@ enum ImageEditor {
             f.inputImage = image
             let blackLift = max(0, e.blacks / 100 * 0.18)
             let whitePoint = min(1, 1 + e.whites / 100 * 0.18)
-            f.point0 = CIVector(x: 0, y: CGFloat(blackLift))
-            f.point1 = CIVector(x: 0.25,
+            f.point0 = CGPoint(x: 0, y: CGFloat(blackLift))
+            f.point1 = CGPoint(x: 0.25,
                                 y: CGFloat(0.25 + e.blacks / 100 * 0.06))
-            f.point2 = CIVector(x: 0.5, y: 0.5)
-            f.point3 = CIVector(x: 0.75,
+            f.point2 = CGPoint(x: 0.5, y: 0.5)
+            f.point3 = CGPoint(x: 0.75,
                                 y: CGFloat(0.75 + e.whites / 100 * 0.06))
-            f.point4 = CIVector(x: 1, y: CGFloat(whitePoint))
+            f.point4 = CGPoint(x: 1, y: CGFloat(whitePoint))
             image = f.outputImage ?? image
         }
         // الإضاءات والظلال
