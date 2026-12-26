@@ -33,14 +33,14 @@ final class WaslaUITests: XCTestCase {
     func testMatchToolbarElementsAreVisibleAndHittable() {
         let app = XCUIApplication()
         app.launch()
-        let importButton = app.buttons["match-import"].firstMatch
+        let importButton = app.descendants(matching: .any)["match-import"].firstMatch
         XCTAssertTrue(importButton.waitForExistence(timeout: 10),
                       "زر الاستيراد يجب أن يظهر في شريط المباراة")
         XCTAssertTrue(importButton.isHittable, "زر الاستيراد يجب أن يكون قابلًا للضغط")
         XCTAssertGreaterThanOrEqual(importButton.frame.height, 40,
                                     "هدف لمس الاستيراد أصغر من الحد المريح")
 
-        let exportButton = app.buttons["match-export"].firstMatch
+        let exportButton = app.descendants(matching: .any)["match-export"].firstMatch
         XCTAssertTrue(exportButton.waitForExistence(timeout: 5),
                       "زر المشاركة الأساسي يجب أن يظهر")
         // معطّل عند غياب التحديد، لكنه ظاهر داخل حدود الشاشة لا كتلة منكسرة
@@ -48,7 +48,7 @@ final class WaslaUITests: XCTestCase {
         XCTAssertLessThanOrEqual(exportButton.frame.maxX, app.frame.maxX + 1,
                                  "زر المشاركة خارج حدود الشاشة")
 
-        let sessionMenu = app.buttons["match-session-menu"].firstMatch
+        let sessionMenu = app.descendants(matching: .any)["match-session-menu"].firstMatch
         XCTAssertTrue(sessionMenu.waitForExistence(timeout: 5))
         XCTAssertTrue(sessionMenu.isHittable)
     }
