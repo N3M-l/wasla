@@ -78,14 +78,17 @@ struct CameraView: View {
                     Text(engine.connected?.displayName ?? "غير متصلة")
                         .font(.subheadline.weight(.semibold)).lineLimit(1)
                     Text("المحرك منفذ بروتوكوليًا — يحتاج اختبار جهاز قبل ادعاء دعم أي طراز")
-                        .font(.caption).foregroundStyle(WaslaTheme.textSecondary).lineLimit(2)
+                        .font(.caption).foregroundStyle(WaslaTheme.textSecondary)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
                 if engine.isBusy {
                     ProgressView()
                 }
             }
-            .frame(minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .accessibilityIdentifier("camera-status")
 
             if !engine.progressText.isEmpty {
