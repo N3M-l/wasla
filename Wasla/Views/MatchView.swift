@@ -39,7 +39,7 @@ struct MatchView: View {
     @State private var showDuplicateChoice = false
 
     private let columns = [GridItem(.adaptive(minimum: 220), spacing: 16)]
-    private static let imageExtensions: Set<String> = [
+    private nonisolated static let imageExtensions: Set<String> = [
         "CR2", "CR3", "NEF", "NRW", "ARW", "RAF", "RW2", "ORF", "DNG",
         "JPG", "JPEG", "HEIC", "HEIF", "PNG", "TIFF", "TIF",
     ]
@@ -720,7 +720,7 @@ struct MatchView: View {
             preview = UIImage(data: data) != nil ? data : nil
         }
         if let preview {
-            try? StorageLayout.ensureDirectory(StorageLayout.previewCache())
+            _ = try? StorageLayout.ensureDirectory(StorageLayout.previewCache())
             try? preview.write(to: StorageLayout.previewCacheURL(photoID: recordID), options: [.atomic])
         }
         return preview
@@ -785,7 +785,7 @@ struct MatchView: View {
             guard let thumbnail else { return }
             thumbnails[id] = thumbnail
             Task.detached(priority: .background) {
-                try? StorageLayout.ensureDirectory(StorageLayout.thumbnailCache())
+                _ = try? StorageLayout.ensureDirectory(StorageLayout.thumbnailCache())
                 try? thumbnail.write(to: StorageLayout.thumbnailCacheURL(photoID: id), options: [.atomic])
             }
         }
@@ -869,7 +869,7 @@ struct MatchView: View {
 
     private func writeThumbnailCache(id: UUID, data: Data) {
         Task.detached(priority: .background) {
-            try? StorageLayout.ensureDirectory(StorageLayout.thumbnailCache())
+            _ = try? StorageLayout.ensureDirectory(StorageLayout.thumbnailCache())
             try? data.write(to: StorageLayout.thumbnailCacheURL(photoID: id), options: [.atomic])
         }
     }
