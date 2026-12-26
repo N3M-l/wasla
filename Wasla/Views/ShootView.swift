@@ -5,60 +5,90 @@ import SwiftUI
 /// لا معاينة وهمية ولا قيم إعدادات توهم أنها من الكاميرا،
 /// وزر الغالق معطّل بشرح صريح. القدرات المعروضة هي ما أعلنته
 /// الكاميرا المتصلة نفسها.
+/// الواجهة بنظام تصميم Lightroom: شريط علوي نحيف ومنطقة معاينة
+/// رمادية تملأ المساحة وشريط سفلي مدمج.
 struct ShootView: View {
     @ObservedObject var engine: CameraEngine
 
     var body: some View {
-        VStack(spacing: 16) {
-            ZStack {
-                Rectangle().fill(.black)
-                VStack(spacing: 12) {
-                    Image(systemName: engine.isConnected
-                          ? "camera.fill" : "camera.viewfinder")
-                        .font(.system(size: 56))
-                    Text(engine.connected?.displayName ?? "غير متصلة")
-                        .font(.title3)
-                        .lineLimit(1)
-                    Text(explanation)
-                        .font(.callout).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    if let battery = engine.connected?.batteryPercent {
-                        Label("البطارية \(battery)%", systemImage: "battery.75")
-                            .font(.callout)
-                    }
-                }
-                .foregroundStyle(.white)
-                .padding()
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 16))
+        VStack(spacing: 0) {
+            WaslaTopBar(title: "تصوير",
+                        subtitle: engine.connected?.displayName ?? "غير متصلة")
+            viewfinder
+            WaslaHairline()
+            bottomBar
+        }
+        .waslaScreen()
+    }
 
-            HStack(spacing: 8) {
+    private var viewfinder: some View {
+        ZStack {
+            WaslaTheme.panel
+            VStack(spacing: 10) {
+                Image(systemName: engine.isConnected
+                      ? "camera.fill" : "camera.viewfinder")
+                    .font(.system(size: 40, weight: .light))
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                Text(engine.connected?.displayName ?? "غير متصلة")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Text(explanation)
+                    .font(.caption)
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 520)
+                if let battery = engine.connected?.batteryPercent {
+                    Label("البطارية \(battery)%", systemImage: "battery.75")
+                        .font(.caption)
+                        .foregroundStyle(WaslaTheme.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(24)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var bottomBar: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
                 if let connected = engine.connected,
                    !connected.capabilities.arabicNames.isEmpty {
                     Text("قدرات أعلنتها الكاميرا: "
                          + connected.capabilities.arabicNames.joined(separator: "، "))
-                        .font(.callout)
-                        .lineLimit(2)
+                        .font(.caption)
+                        .lineLimit(3)
                 } else {
-                    Text("صِل كاميرتك من شاشة «الكاميرا» لتصفح بطاقتها ونقل صورها إلى جلسة.")
-                        .font(.callout).foregroundStyle(.secondary)
-                        .lineLimit(2)
+                    Text("صِل كاميرتك من شاشة «كاميرا» لتصفح بطاقتها ونقل صورها إلى جلسة.")
+                        .font(.caption)
+                        .foregroundStyle(WaslaTheme.textSecondary)
+                        .lineLimit(3)
                 }
-                Spacer()
-                Button {
-                    // الالتقاط عن بعد مرحلة 09: لا زر يعمل قبل أوانه.
-                } label: {
-                    Circle().fill(.white).frame(width: 64, height: 64)
-                        .overlay(Circle().stroke(.red, lineWidth: 4))
-                }
-                .disabled(true)
-                .accessibilityLabel("التقاط عن بعد — يأتي في مرحلة التحكم بالكاميرا")
-                .accessibilityIdentifier("shoot-shutter")
+                Text("الغالق معطّل: الالتقاط عن بعد في مرحلة التحكم بالكاميرا (09).")
+                    .font(.caption2)
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .lineLimit(2)
             }
-            .frame(minHeight: 64)
+            Spacer(minLength: 4)
+            Button {
+                // الالتقاط عن بعد مرحلة 09: لا زر يعمل قبل أوانه.
+            } label: {
+                Circle()
+                    .fill(WaslaTheme.textPrimary.opacity(0.85))
+                    .frame(width: 56, height: 56)
+                    .overlay(Circle().stroke(WaslaTheme.textSecondary, lineWidth: 3))
+                    .opacity(0.45)
+            }
+            .buttonStyle(.plain)
+            .disabled(true)
+            .accessibilityLabel("التقاط عن بعد — يأتي في مرحلة التحكم بالكاميرا")
+            .accessibilityIdentifier("shoot-shutter")
         }
-        .padding(16)
-        .navigationTitle("التصوير")
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 76)
+        .background(WaslaTheme.panel)
     }
 
     private var explanation: String {

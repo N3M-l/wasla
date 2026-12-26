@@ -27,7 +27,10 @@ struct CameraView: View {
     }
 
     var body: some View {
-        List {
+        VStack(spacing: 0) {
+            WaslaTopBar(title: "كاميرا",
+                        subtitle: engine.connected?.displayName ?? "غير متصلة")
+            List {
             statusSection
             if engine.isConnected {
                 connectedSection
@@ -39,8 +42,10 @@ struct CameraView: View {
             guidesSection
             brandsSection
             limitsSection
+            }
+            .scrollContentBackground(.hidden)
         }
-        .navigationTitle("الكاميرا")
+        .waslaScreen()
         .onAppear { engine.startDiscovery() }
         .onDisappear { engine.stopDiscovery() }
         .sheet(isPresented: $showAddCamera) {
@@ -71,9 +76,9 @@ struct CameraView: View {
                     .foregroundStyle(engine.isConnected ? .green : .secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(engine.connected?.displayName ?? "غير متصلة")
-                        .font(.headline).lineLimit(1)
+                        .font(.subheadline.weight(.semibold)).lineLimit(1)
                     Text("المحرك منفذ بروتوكوليًا — يحتاج اختبار جهاز قبل ادعاء دعم أي طراز")
-                        .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                        .font(.caption).foregroundStyle(WaslaTheme.textSecondary).lineLimit(2)
                 }
                 Spacer()
                 if engine.isBusy {
@@ -99,7 +104,7 @@ struct CameraView: View {
                 Text(message).font(.callout).foregroundStyle(.secondary)
             }
             if let error = engine.errorMessage {
-                Text(error).font(.callout).foregroundStyle(.red)
+                Text(error).font(.caption).foregroundStyle(WaslaTheme.danger)
                     .accessibilityIdentifier("camera-error")
             }
         }
@@ -306,7 +311,7 @@ struct CameraView: View {
                     }
                     Spacer()
                     Button("اتصال") { engine.connect(saved: camera) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.bordered)
                         .frame(minHeight: 44)
                         .disabled(engine.isBusy)
                     Menu {
@@ -340,7 +345,7 @@ struct CameraView: View {
         Section("كاميراتك — أولوية الاختبار الأولى") {
             ForEach(PriorityCameras.usersBodies) { camera in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(camera.name).font(.title3).lineLimit(1)
+                    Text(camera.name).font(.subheadline.weight(.semibold)).lineLimit(1)
                     Text(camera.status.rawValue)
                         .foregroundStyle(.secondary).lineLimit(2)
                     Text(camera.note).font(.callout)
@@ -377,7 +382,7 @@ struct CameraView: View {
         Section("الماركات المفتوحة") {
             ForEach(CameraBrandCatalog.all) { brand in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(brand.displayName).font(.title3).lineLimit(1)
+                    Text(brand.displayName).font(.subheadline.weight(.semibold)).lineLimit(1)
                     Text(brand.status.rawValue).foregroundStyle(.secondary).lineLimit(2)
                     Text("طرق الربط المحتملة: "
                          + brand.connectionMethods.map(\.rawValue).joined(separator: "، "))
@@ -480,11 +485,14 @@ struct SavedCameraForm: View {
                 }
                 if let formError {
                     Section {
-                        Text(formError).foregroundStyle(.red).font(.callout)
+                        Text(formError).foregroundStyle(WaslaTheme.danger).font(.caption)
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(WaslaTheme.background)
             .navigationTitle(existing == nil ? "إضافة كاميرا" : "تعديل كاميرا")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("إلغاء") { dismiss() }

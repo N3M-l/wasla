@@ -6,6 +6,12 @@ import UniformTypeIdentifiers
 /// الصور والتعديلات والتقييمات في SwiftData، والأصول منسوخة على القرص
 /// في تخزين التطبيق المنظم بالجلسة، والمعاينات والمصغرات كاش قرص —
 /// لا تحميل لكل شيء بالذاكرة، واستعادة آخر جلسة عند فتح التطبيق.
+///
+/// الواجهة بأسلوب Lightroom Mobile (إعادة تصميم 2026-12-27):
+/// شبكة مصغرات مربعة كثيفة حافة لحافة، شريط علوي نحيف (جلسة وعدد
+/// وأيقونات)، وشريط أفعال سفلي عند التحديد. ضغط الصورة يفتح المحرر،
+/// وفي وضع التحديد يبدّل تحديدها، والضغط المطول لخيارات الصورة
+/// (تعديل/تحديد/نجمة/رفض/تقييم/سلة). كل الوظائف السابقة محفوظة.
 struct MatchView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -15,6 +21,7 @@ struct MatchView: View {
     @AppStorage("wasla.lastSessionID") private var lastSessionID = ""
 
     @State private var selection: Set<UUID> = []
+    @State private var isSelecting = false
     @State private var thumbnails: [UUID: Data] = [:]
     @State private var editingPhoto: PhotoItem?
     @State private var shareURLs: [URL] = []
@@ -41,8 +48,9 @@ struct MatchView: View {
     @State private var showDuplicateChoice = false
     @State private var showImportChoice = false
 
+    /// شبكة كثيفة حافة لحافة: مصغرات مربعة بفواصل 2pt.
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: isCompact ? 150 : 220), spacing: 16)]
+        [GridItem(.adaptive(minimum: isCompact ? 112 : 160), spacing: 2)]
     }
     private nonisolated static let imageExtensions: Set<String> = [
         "CR2", "CR3", "NEF", "NRW", "ARW", "RAF", "RW2", "ORF", "DNG",
@@ -68,40 +76,29 @@ struct MatchView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            sessionBar
-            Divider()
-            toolbar
-            Divider()
+            topBar
+            WaslaHairline()
             if activeRecords.isEmpty {
                 emptyState
             } else {
                 ScrollView {
-                    LazyVGrid(columns: columns, spacing: 16) {
+                    LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(activeRecords) { record in
                             cell(record)
                         }
                     }
-                    .padding(16)
                 }
             }
             if isBusy {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    Text(progressText).font(.callout).lineLimit(1)
-                    Spacer()
-                    Button("إلغاء", role: .destructive) { cancelOperation() }
-                }
-                .padding(10)
-                .background(.thinMaterial)
+                busyBar
             } else if let statusMessage {
-                Text(statusMessage)
-                    .font(.callout)
-                    .padding(10)
-                    .frame(maxWidth: .infinity)
-                    .background(.thinMaterial)
+                statusBar(statusMessage)
+            }
+            if isSelecting || !selection.isEmpty {
+                selectionBar
             }
         }
-        .navigationTitle("المباراة")
+        .waslaScreen()
         .onAppear { ensureSession() }
         .task(id: activeRecords.map(\.id)) { await loadThumbnails() }
         .fileImporter(isPresented: $showImporter,
@@ -123,6 +120,8 @@ struct MatchView: View {
                 get: { editingPhoto ?? photo },
                 set: { editingPhoto = $0 }
             ))
+            .presentationDetents([.large])
+            .presentationDragIndicator(.hidden)
             .onDisappear { persistEditedPhoto() }
         }
         .sheet(isPresented: $showShare) { ShareSheet(items: shareURLs) }
@@ -176,58 +175,46 @@ struct MatchView: View {
         .onDisappear { operationTask?.cancel() }
     }
 
-    // MARK: - شريط الجلسات
+    // MARK: - الشريط العلوي النحيف
 
-    private var sessionBar: some View {
-        HStack(spacing: isCompact ? 8 : 12) {
+    private var topBar: some View {
+        HStack(spacing: 2) {
             sessionMenu
-            if !isCompact {
-                Text("\(activeRecords.count) صورة")
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
             Spacer(minLength: 4)
-            if currentSession?.externalFolderName != nil {
-                Button { rescanExternalFolder() } label: {
-                    if isCompact {
-                        Image(systemName: "externaldrive")
-                    } else {
-                        Label("إعادة فحص «\(currentSession?.externalFolderName ?? "")»",
-                              systemImage: "externaldrive")
-                            .lineLimit(1)
-                    }
-                }
-                .frame(minWidth: 44, minHeight: 44)
-                .disabled(isBusy)
-                .accessibilityLabel("إعادة فحص المجلد الخارجي")
+            WaslaIconButton(icon: "square.and.arrow.down", label: "استيراد",
+                            isDisabled: isBusy || currentSession == nil) {
+                showImportChoice = true
             }
-            Button { showTrash = true } label: {
-                if isCompact {
-                    Label("\(trashedRecords.count)", systemImage: "trash")
-                } else {
-                    Label("السلة (\(trashedRecords.count))", systemImage: "trash")
-                }
+            .accessibilityIdentifier("match-import")
+            WaslaIconButton(icon: isSelecting ? "xmark.circle" : "checkmark.circle",
+                            label: isSelecting ? "إنهاء التحديد" : "تحديد",
+                            isSelected: isSelecting,
+                            isDisabled: activeRecords.isEmpty) {
+                toggleSelecting()
             }
-            .lineLimit(1)
-            .frame(minHeight: 44)
-            .accessibilityLabel("سلة المحذوفات")
-            Button { showStorage = true } label: {
-                if isCompact {
-                    Image(systemName: "internaldrive")
-                } else {
-                    Label("التخزين", systemImage: "internaldrive")
-                }
+            .accessibilityIdentifier("match-select")
+            WaslaIconButton(icon: "square.and.arrow.up", label: "مشاركة المحدد",
+                            isDisabled: selection.isEmpty || isBusy) {
+                exportSelection()
             }
-            .lineLimit(1)
-            .frame(minWidth: 44, minHeight: 44)
-            .accessibilityLabel("التخزين")
-            backupMenu
+            .accessibilityIdentifier("match-export")
+            overflowMenu
         }
-        .controlSize(isCompact ? .regular : .large)
-        .padding(.horizontal, isCompact ? 12 : 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 8)
+        .frame(minHeight: 52)
+        .background(WaslaTheme.panel)
     }
 
+    private func toggleSelecting() {
+        if isSelecting {
+            isSelecting = false
+            selection = []
+        } else {
+            isSelecting = true
+        }
+    }
+
+    /// قائمة الجلسة: الاسم وعدد الصور، وتبديل/إنشاء/تسمية/حذف.
     private var sessionMenu: some View {
         Menu {
             ForEach(sessions) { session in
@@ -253,221 +240,292 @@ struct MatchView: View {
                 Label("حذف الجلسة الحالية", systemImage: "trash")
             }
         } label: {
-            Label(currentSession?.name ?? "لا جلسة", systemImage: "folder")
-                .font(isCompact ? .headline : .title3.bold())
-                .lineLimit(1)
-                .frame(minWidth: 120, minHeight: 44, alignment: .leading)
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(currentSession?.name ?? "لا جلسة")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Text("\(activeRecords.count) صورة")
+                        .font(.caption2)
+                        .foregroundStyle(WaslaTheme.textSecondary)
+                        .lineLimit(1)
+                }
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(WaslaTheme.textSecondary)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(WaslaTheme.textPrimary)
+        .accessibilityIdentifier("match-session-menu")
+        .accessibilityLabel("الجلسة الحالية: \(currentSession?.name ?? "لا جلسة")")
+    }
+
+    /// أفعال ثانوية في قائمة مدمجة: مجلد خارجي، سلة، تخزين، نسخ احتياطي.
+    private var overflowMenu: some View {
+        Menu {
+            if currentSession?.externalFolderName != nil {
+                Button { rescanExternalFolder() } label: {
+                    Label("إعادة فحص «\(currentSession?.externalFolderName ?? "")»",
+                          systemImage: "externaldrive")
+                }
+                .disabled(isBusy)
+            }
+            Button { showTrash = true } label: {
+                Label("سلة المحذوفات (\(trashedRecords.count))", systemImage: "trash")
+            }
+            Button { showStorage = true } label: {
+                Label("التخزين", systemImage: "internaldrive")
+            }
+            Divider()
+            Button { exportBackup() } label: {
+                Label("تصدير نسخة احتياطية للجلسة",
+                      systemImage: "square.and.arrow.up.on.square")
+            }
+            .disabled((activeRecords.isEmpty && trashedRecords.isEmpty) || isBusy)
+            Button { importKind = .backup; showImporter = true } label: {
+                Label("استعادة نسخة احتياطية",
+                      systemImage: "square.and.arrow.down.on.square")
+            }
+            .disabled(isBusy)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 18))
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .accessibilityIdentifier("match-session-menu")
+        .buttonStyle(.plain)
+        .foregroundStyle(WaslaTheme.textPrimary)
+        .accessibilityIdentifier("match-overflow")
+        .accessibilityLabel("أفعال إضافية: سلة وتخزين ونسخ احتياطي")
     }
 
-    private var backupMenu: some View {
-        Menu {
-            Button { exportBackup() } label: {
-                Label("تصدير نسخة احتياطية للجلسة", systemImage: "square.and.arrow.up.on.square")
-            }
-            .disabled(activeRecords.isEmpty && trashedRecords.isEmpty)
-            Button { importKind = .backup; showImporter = true } label: {
-                Label("استعادة نسخة احتياطية", systemImage: "square.and.arrow.down.on.square")
-            }
-        } label: {
-            if isCompact {
-                Image(systemName: "archivebox")
-            } else {
-                Label("النسخ الاحتياطي", systemImage: "archivebox")
-            }
-        }
-        .lineLimit(1)
-        .frame(minWidth: 44, minHeight: 44)
-        .disabled(isBusy)
-        .accessibilityLabel("النسخ الاحتياطي")
-    }
+    // MARK: - شريط أفعال التحديد السفلي
 
-    private var toolbar: some View {
-        Group {
-            if isCompact {
-                compactToolbar
-            } else {
-                regularToolbar
-            }
-        }
-        .padding(.horizontal, isCompact ? 12 : 16)
-        .padding(.vertical, isCompact ? 8 : 16)
-    }
-
-    /// شريط آيفون: أفعال أساسية قصيرة + قائمة فيض للثانوية،
-    /// بلا أي التفاف عمودي للنصوص وأهداف لمس لا تقل عن 44.
-    private var compactToolbar: some View {
-        HStack(spacing: 8) {
-            importMenu(short: true)
-            Button(selection.count == activeRecords.count && !activeRecords.isEmpty ? "إلغاء" : "الكل") {
-                selection = selection.count == activeRecords.count ? [] : Set(activeRecords.map(\.id))
-            }
-            .lineLimit(1)
-            .frame(minHeight: 44)
-            .disabled(activeRecords.isEmpty || isBusy)
-            .accessibilityIdentifier("match-select-all")
-            Menu {
+    private var selectionBar: some View {
+        VStack(spacing: 0) {
+            WaslaHairline()
+            HStack(spacing: 6) {
+                Button(selection.count == activeRecords.count && !activeRecords.isEmpty
+                       ? "إلغاء الكل" : "الكل") {
+                    selection = selection.count == activeRecords.count
+                        ? [] : Set(activeRecords.map(\.id))
+                }
+                .font(.subheadline)
+                .lineLimit(1)
+                .frame(minWidth: 44, minHeight: 44)
+                .disabled(activeRecords.isEmpty || isBusy)
+                .accessibilityIdentifier("match-select-all")
+                Text("\(selection.count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .lineLimit(1)
+                    .accessibilityLabel("\(selection.count) صورة محددة")
+                Spacer(minLength: 4)
                 Menu {
                     ForEach(PresetLibrary.all) { preset in
                         Button(preset.name) { applyPresetToSelection(preset) }
                     }
                 } label: {
-                    Label("بريست على المحدد (\(selection.count))", systemImage: "wand.and.stars")
+                    Label("بريست", systemImage: "wand.and.stars")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .disabled(selection.isEmpty || isBusy)
+                .accessibilityLabel("تطبيق بريست على المحدد")
                 Button { applyAutoToSelection() } label: {
-                    Label("أوتو على المحدد", systemImage: "sparkles")
+                    Label("أوتو", systemImage: "sparkles")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.title3)
+                .disabled(selection.isEmpty || isBusy)
+                .accessibilityLabel("تطبيق أوتو على المحدد")
+                Button { exportSelection() } label: {
+                    Label("مشاركة", systemImage: "square.and.arrow.up")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(WaslaTheme.accent)
+                .disabled(selection.isEmpty || isBusy)
+                .accessibilityLabel("استخراج ومشاركة المحدد")
             }
-            .frame(minWidth: 44, minHeight: 44)
-            .disabled(selection.isEmpty || isBusy)
-            .accessibilityIdentifier("match-overflow")
-            .accessibilityLabel("أفعال إضافية: بريست وأوتو")
-            Spacer(minLength: 4)
-            Button { exportSelection() } label: {
-                Label("مشاركة (\(selection.count))", systemImage: "square.and.arrow.up")
-                    .lineLimit(1)
-            }
-            .buttonStyle(.borderedProminent)
-            .frame(minHeight: 44)
-            .disabled(selection.isEmpty || isBusy)
-            .accessibilityIdentifier("match-export")
+            .buttonStyle(.plain)
+            .foregroundStyle(WaslaTheme.textPrimary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 52)
+            .background(WaslaTheme.panel)
         }
-        .font(.body)
     }
 
-    private var regularToolbar: some View {
-        HStack(spacing: 12) {
-            importMenu(short: false)
-            Button(selection.count == activeRecords.count && !activeRecords.isEmpty ? "إلغاء التحديد" : "تحديد الكل") {
-                selection = selection.count == activeRecords.count ? [] : Set(activeRecords.map(\.id))
-            }
-            .lineLimit(1)
-            .disabled(activeRecords.isEmpty || isBusy)
-            .accessibilityIdentifier("match-select-all")
-            Menu {
-                ForEach(PresetLibrary.all) { preset in
-                    Button(preset.name) { applyPresetToSelection(preset) }
-                }
-            } label: {
-                Label("بريست على المحدد (\(selection.count))", systemImage: "wand.and.stars")
+    // MARK: - تقدم وحالة
+
+    private var busyBar: some View {
+        VStack(spacing: 0) {
+            WaslaHairline()
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(progressText)
+                    .font(.caption)
                     .lineLimit(1)
+                Spacer(minLength: 4)
+                Button("إلغاء", role: .destructive) { cancelOperation() }
+                    .font(.subheadline)
+                    .frame(minWidth: 44, minHeight: 44)
             }
-            .disabled(selection.isEmpty || isBusy)
-            Button { applyAutoToSelection() } label: {
-                Label("أوتو", systemImage: "sparkles")
-                    .lineLimit(1)
-            }
-            .disabled(selection.isEmpty || isBusy)
-            Spacer()
-            Button { exportSelection() } label: {
-                Label("استخراج ومشاركة (\(selection.count))", systemImage: "square.and.arrow.up")
-                    .lineLimit(1)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(selection.isEmpty || isBusy)
-            .accessibilityIdentifier("match-export")
+            .padding(.horizontal, 14)
+            .frame(minHeight: 48)
+            .background(WaslaTheme.panel)
         }
-        .font(.title3)
-        .controlSize(.large)
     }
 
-    private func importMenu(short: Bool) -> some View {
-        Button { showImportChoice = true } label: {
-            Label("استيراد", systemImage: "square.and.arrow.down")
-                .lineLimit(1)
-                .frame(minHeight: 44)
+    private func statusBar(_ message: String) -> some View {
+        VStack(spacing: 0) {
+            WaslaHairline()
+            HStack(spacing: 8) {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .lineLimit(2)
+                Spacer(minLength: 4)
+                WaslaIconButton(icon: "xmark", label: "إخفاء الحالة") {
+                    statusMessage = nil
+                }
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 4)
+            .frame(minHeight: 48)
+            .background(WaslaTheme.panel)
         }
-        .disabled(isBusy || currentSession == nil)
-        .accessibilityIdentifier("match-import")
     }
+
+    // MARK: - الحالة الفارغة المدمجة
 
     private var emptyState: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "sportscourt")
-                .font(.system(size: 56))
-                .foregroundStyle(.secondary)
-            Text("استورد صور المباراة أو ملفات RAW إلى هذه الجلسة")
-                .font(.title3)
-            Text("تُنسخ الصور إلى تخزين التطبيق وتبقى أصولك الخارجية دون أي تعديل أو حذف، وتُستعاد الجلسة كما هي عند فتح التطبيق.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+        VStack(spacing: 10) {
+            Image(systemName: "photo.on.rectangle.angled")
+                .font(.system(size: 36, weight: .light))
+                .foregroundStyle(WaslaTheme.textSecondary)
+            Text("لا صور في هذه الجلسة بعد")
+                .font(.subheadline.weight(.semibold))
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 480)
-            Button("استيراد") { importKind = .files; showImporter = true }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(isBusy)
+            Text("استورد صور المباراة أو ملفات RAW إلى هذه الجلسة. تُنسخ الصور إلى تخزين التطبيق وتبقى أصولك الخارجية دون أي تعديل أو حذف، وتُستعاد الجلسة كما هي عند فتح التطبيق.")
+                .font(.caption)
+                .foregroundStyle(WaslaTheme.textSecondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+            Button {
+                showImportChoice = true
+            } label: {
+                Label("استيراد الصور", systemImage: "square.and.arrow.down")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .padding(.horizontal, 18)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+            .tint(WaslaTheme.accent)
+            .disabled(isBusy || currentSession == nil)
+            .padding(.top, 4)
         }
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    // MARK: - خلية الشبكة
+
     private func cell(_ record: PhotoRecord) -> some View {
         let isSelected = selection.contains(record.id)
-        return VStack(alignment: .leading, spacing: 8) {
-            ZStack(alignment: .topLeading) {
+        return Rectangle()
+            .fill(WaslaTheme.panelElevated)
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
                 if let data = thumbnails[record.id], let ui = UIImage(data: data) {
                     Image(uiImage: ui)
                         .resizable()
                         .scaledToFill()
-                        .frame(height: 170)
-                        .clipped()
                 } else {
-                    ZStack {
-                        Rectangle().fill(.quaternary).frame(height: 170)
-                        VStack(spacing: 6) {
-                            Image(systemName: record.hasPreview ? "photo" : "photo.badge.exclamationmark")
-                                .font(.title2)
-                            Text(record.hasPreview ? "جارٍ تجهيز المصغرة" : "لا معاينة").font(.caption)
-                        }
-                        .foregroundStyle(.secondary)
+                    VStack(spacing: 5) {
+                        Image(systemName: record.hasPreview
+                              ? "photo" : "photo.badge.exclamationmark")
+                            .font(.system(size: 20, weight: .light))
+                        Text(record.hasPreview ? "جارٍ تجهيز المصغرة" : "لا معاينة")
+                            .font(.caption2)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .padding(6)
                 }
+            }
+            .overlay(alignment: .topLeading) {
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.title)
-                        .foregroundStyle(.red)
-                        .padding(8)
+                        .font(.system(size: 22))
+                        .foregroundStyle(.white, WaslaTheme.accent)
+                        .padding(6)
+                } else if isSelecting {
+                    Image(systemName: "circle")
+                        .font(.system(size: 22))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .shadow(color: .black.opacity(0.5), radius: 2)
+                        .padding(6)
                 }
             }
-            Text(record.fileName).font(.headline).lineLimit(1)
-            Text("\(record.format) · \(ByteCountFormatter.string(fromByteCount: record.fileSize, countStyle: .file))")
-                .font(.caption).foregroundStyle(.secondary)
-            if let preset = record.appliedPresetName {
-                Label("\(preset) — \(record.verificationRaw)",
-                      systemImage: record.verificationRaw == PhotoItem.Verification.ok.rawValue
-                        ? "checkmark.seal" : "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(record.verificationRaw == PhotoItem.Verification.ok.rawValue ? .green : .orange)
+            .overlay(alignment: .bottomLeading) {
+                cellBadges(record)
             }
-            HStack(spacing: isCompact ? 4 : 8) {
-                Button(isSelected ? "إلغاء" : "تحديد") {
-                    if isSelected { selection.remove(record.id) } else { selection.insert(record.id) }
+            .overlay {
+                if isSelected {
+                    Rectangle()
+                        .strokeBorder(WaslaTheme.accent, lineWidth: 3)
                 }
-                .lineLimit(1)
-                Button { openEditor(record) } label: { Text("تعديل").lineLimit(1) }
-                    .disabled(!record.hasPreview || isBusy)
-                Spacer()
+            }
+            .clipped()
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if isSelecting {
+                    if isSelected { selection.remove(record.id) }
+                    else { selection.insert(record.id) }
+                } else if !isBusy {
+                    openEditor(record)
+                }
+            }
+            .contextMenu {
+                Button { openEditor(record) } label: {
+                    Label("تعديل", systemImage: "slider.horizontal.3")
+                }
+                .disabled(!record.hasPreview || isBusy)
+                Button {
+                    if isSelected { selection.remove(record.id) }
+                    else { selection.insert(record.id) }
+                } label: {
+                    Label(isSelected ? "إلغاء التحديد" : "تحديد",
+                          systemImage: isSelected ? "xmark.circle" : "checkmark.circle")
+                }
                 Button {
                     record.isStarred.toggle()
                     saveContext()
                 } label: {
-                    Image(systemName: record.isStarred ? "star.fill" : "star")
-                        .foregroundStyle(record.isStarred ? .yellow : .secondary)
+                    Label(record.isStarred ? "إزالة النجمة" : "نجمة",
+                          systemImage: record.isStarred ? "star.slash" : "star")
                 }
-                .accessibilityLabel("نجمة")
                 Button {
                     record.isRejected.toggle()
                     saveContext()
                 } label: {
-                    Image(systemName: record.isRejected ? "xmark.circle.fill" : "xmark.circle")
-                        .foregroundStyle(record.isRejected ? .red : .secondary)
+                    Label(record.isRejected ? "إلغاء الرفض" : "رفض",
+                          systemImage: record.isRejected ? "xmark.circle.fill" : "xmark.circle")
                 }
-                .accessibilityLabel("رفض")
                 Menu {
                     ForEach(0...5, id: \.self) { value in
                         Button(value == 0 ? "بدون تقييم" : "تقييم \(value)") {
@@ -476,23 +534,97 @@ struct MatchView: View {
                         }
                     }
                 } label: {
-                    Text(record.rating > 0 ? "★\(record.rating)" : "قيّم")
-                        .font(.callout)
+                    Label(record.rating > 0 ? "التقييم \(record.rating)" : "قيّم",
+                          systemImage: "star.leadinghalf.filled")
                 }
+                Divider()
                 Button(role: .destructive) { moveToTrash(record) } label: {
-                    Image(systemName: "trash")
+                    Label("نقل إلى السلة", systemImage: "trash")
                 }
-                .accessibilityLabel("نقل إلى السلة")
             }
-            .controlSize(.large)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(cellAccessibilityLabel(record, isSelected: isSelected))
+            .accessibilityHint(isSelecting
+                               ? "اضغط للتحديد أو إلغاء التحديد"
+                               : "اضغط للتعديل، واضغط مطولًا لخيارات الصورة")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(named: "تعديل") { openEditor(record) }
+            .accessibilityAction(named: isSelected ? "إلغاء التحديد" : "تحديد") {
+                if isSelected { selection.remove(record.id) }
+                else { selection.insert(record.id) }
+            }
+            .accessibilityAction(named: record.isStarred ? "إزالة النجمة" : "نجمة") {
+                record.isStarred.toggle()
+                saveContext()
+            }
+            .accessibilityAction(named: record.isRejected ? "إلغاء الرفض" : "رفض") {
+                record.isRejected.toggle()
+                saveContext()
+            }
+            .accessibilityAction(named: "نقل إلى السلة") { moveToTrash(record) }
+            .accessibilityAdjustableAction { direction in
+                if direction == .increment {
+                    record.rating = SessionLogic.clampedRating(record.rating + 1)
+                    saveContext()
+                } else if direction == .decrement {
+                    record.rating = SessionLogic.clampedRating(record.rating - 1)
+                    saveContext()
+                }
+            }
+    }
+
+    /// شارات صغيرة أسفل المصغرة: نجمة/تقييم/رفض/صيغة RAW/يحتاج مراجعة.
+    @ViewBuilder
+    private func cellBadges(_ record: PhotoRecord) -> some View {
+        let showFormat = !["JPG", "JPEG", "HEIC", "HEIF", "PNG"]
+            .contains(record.format.uppercased())
+        let needsReview = record.appliedPresetName != nil
+            && record.verificationRaw != PhotoItem.Verification.ok.rawValue
+        if record.isStarred || record.rating > 0 || record.isRejected
+            || showFormat || needsReview {
+            HStack(spacing: 5) {
+                if record.isStarred {
+                    Image(systemName: "star.fill")
+                        .foregroundStyle(.yellow)
+                }
+                if record.rating > 0 {
+                    Text("★\(record.rating)")
+                }
+                if record.isRejected {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(WaslaTheme.danger)
+                }
+                if needsReview {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(WaslaTheme.warning)
+                }
+                if showFormat {
+                    Text(record.format.uppercased())
+                }
+            }
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(.black.opacity(0.55), in: Capsule())
+            .padding(5)
         }
-        .padding(10)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14)
-            .stroke(isSelected ? Color.red : .clear, lineWidth: 3))
-        .onTapGesture {
-            if isSelected { selection.remove(record.id) } else { selection.insert(record.id) }
+    }
+
+    private func cellAccessibilityLabel(_ record: PhotoRecord,
+                                        isSelected: Bool) -> String {
+        var parts = [record.fileName, record.format,
+                     ByteCountFormatter.string(fromByteCount: record.fileSize,
+                                               countStyle: .file)]
+        if let preset = record.appliedPresetName {
+            parts.append("بريست \(preset) — \(record.verificationRaw)")
         }
+        if record.isStarred { parts.append("مميزة بنجمة") }
+        if record.rating > 0 { parts.append("تقييم \(record.rating)") }
+        if record.isRejected { parts.append("مرفوضة") }
+        if isSelected { parts.append("محددة") }
+        return parts.joined(separator: "، ")
     }
 
     // MARK: - الجلسات
@@ -512,6 +644,7 @@ struct MatchView: View {
     private func switchSession(_ session: SessionRecord) {
         lastSessionID = session.id.uuidString
         selection = []
+        isSelecting = false
         statusMessage = "الجلسة الحالية: «\(session.name)»"
     }
 
@@ -1135,29 +1268,39 @@ struct TrashView: View {
         NavigationStack {
             Group {
                 if records.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "trash").font(.system(size: 44))
-                        Text("السلة فارغة").font(.title3)
+                    VStack(spacing: 10) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 36, weight: .light))
+                        Text("السلة فارغة").font(.subheadline.weight(.semibold))
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(WaslaTheme.textSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List(records) { record in
                         HStack {
-                            VStack(alignment: .leading) {
-                                Text(record.fileName).font(.headline).lineLimit(1)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(record.fileName)
+                                    .font(.subheadline).lineLimit(1)
                                 Text("\(record.format) · \(ByteCountFormatter.string(fromByteCount: record.fileSize, countStyle: .file))")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption)
+                                    .foregroundStyle(WaslaTheme.textSecondary)
+                                    .lineLimit(1)
                             }
                             Spacer()
                             Button("استعادة") { onRestore(record) }
+                                .frame(minWidth: 44, minHeight: 44)
                             Button("حذف نهائي", role: .destructive) { pendingDelete = record }
+                                .frame(minWidth: 44, minHeight: 44)
                         }
-                        .controlSize(.large)
+                        .font(.subheadline)
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(WaslaTheme.background)
+            .foregroundStyle(WaslaTheme.textPrimary)
             .navigationTitle("سلة المحذوفات")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("تم") { dismiss() }
@@ -1192,10 +1335,14 @@ struct StorageInfoView: View {
                 row("كاش المعاينات والمصغرات", cacheBytes)
                 row("المساحة المتاحة على الجهاز", freeBytes)
                 Text("الكاش قابل لإعادة التوليد ويُنظَّف تلقائيًا عند تجاوز حده. أصولك المنسوخة داخل الجلسات لا تُحذف إلا بحذفك الصورة نهائيًا من السلة أو حذف الجلسة.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                    .foregroundStyle(WaslaTheme.textSecondary)
             }
+            .scrollContentBackground(.hidden)
+            .background(WaslaTheme.background)
+            .foregroundStyle(WaslaTheme.textPrimary)
             .navigationTitle("التخزين")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("تم") { dismiss() }
@@ -1227,7 +1374,7 @@ struct StorageInfoView: View {
                 ProgressView()
             }
         }
-        .font(.title3)
+        .font(.subheadline)
         .frame(minHeight: 44)
     }
 }

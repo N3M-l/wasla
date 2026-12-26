@@ -6,29 +6,41 @@ final class WaslaUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// إقلاع التطبيق وظهور التنقل الجانبي بأقسامه الأربعة.
+    /// إقلاع التطبيق: قسم المباراة افتراضيًا، وشريط التنقل
+    /// (سفلي آيفون / جانبي نحيف آيباد) بأقسامه الأربعة ظاهر.
     func testLaunchShowsSections() {
         let app = XCUIApplication()
         app.launch()
-        // قسم المباراة هو الافتراضي عند الإقلاع
-        XCTAssertTrue(app.navigationBars["المباراة"].waitForExistence(timeout: 10)
-                      || app.staticTexts["استورد صور المباراة أو ملفات RAW لتبدأ"].exists)
+        let importButton = app.descendants(matching: .any)["match-import"].firstMatch
+        XCTAssertTrue(importButton.waitForExistence(timeout: 10),
+                      "شاشة المباراة يجب أن تظهر عند الإقلاع")
+        for identifier in ["section-match", "section-shoot",
+                           "section-photobooth", "section-camera"] {
+            let item = app.buttons[identifier].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 5),
+                          "قسم \(identifier) يجب أن يظهر في شريط التنقل")
+            XCTAssertTrue(item.isHittable,
+                          "قسم \(identifier) يجب أن يكون قابلًا للضغط")
+            XCTAssertGreaterThanOrEqual(item.frame.height, 44,
+                                        "هدف لمس \(identifier) أصغر من 44")
+        }
     }
 
-    /// التنقل بين الأقسام من الشريط الجانبي (آيباد) أو قائمة التنقل.
+    /// التنقل إلى قسم الكاميرا من شريط التنقل.
     func testNavigateToCameraSection() {
         let app = XCUIApplication()
         app.launch()
         let cameraItem = app.buttons["section-camera"].firstMatch
-        if cameraItem.waitForExistence(timeout: 5), cameraItem.isHittable {
-            cameraItem.tap()
-            XCTAssertTrue(app.staticTexts["كاميراتك — أولوية الاختبار الأولى"]
-                .waitForExistence(timeout: 5))
-        }
+        XCTAssertTrue(cameraItem.waitForExistence(timeout: 5))
+        XCTAssertTrue(cameraItem.isHittable)
+        cameraItem.tap()
+        let status = app.descendants(matching: .any)["camera-status"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 5),
+                      "حالة ربط الكاميرا يجب أن تظهر بعد التنقل")
     }
 
-    /// شريط أدوات المباراة على عرض ضيق (آيفون) وعريض (آيباد):
-    /// العناصر الأساسية ظاهرة وقابلة للضغط، بلا انكسار أو التفاف عمودي.
+    /// الشريط العلوي النحيف للمباراة على عرض ضيق (آيفون) وعريض (آيباد):
+    /// الأيقونات الأساسية ظاهرة وقابلة للضغط، بلا انكسار أو التفاف عمودي.
     /// يُشغَّل على محاكي آيفون أيضًا متى شملته خطوة الاختبار في CI.
     func testMatchToolbarElementsAreVisibleAndHittable() {
         let app = XCUIApplication()
@@ -52,11 +64,24 @@ final class WaslaUITests: XCTestCase {
 
         let exportButton = app.descendants(matching: .any)["match-export"].firstMatch
         XCTAssertTrue(exportButton.waitForExistence(timeout: 5),
-                      "زر المشاركة الأساسي يجب أن يظهر")
-        // معطّل عند غياب التحديد، لكنه ظاهر داخل حدود الشاشة لا كتلة منكسرة
-        XCTAssertTrue(exportButton.frame.width > 44 && exportButton.frame.height >= 40)
+                      "أيقونة المشاركة يجب أن تظهر في الشريط العلوي")
+        // معطّلة عند غياب التحديد، لكنها ظاهرة داخل حدود الشاشة
+        XCTAssertTrue(exportButton.frame.width >= 44 && exportButton.frame.height >= 44)
         XCTAssertLessThanOrEqual(exportButton.frame.maxX, app.frame.maxX + 1,
-                                 "زر المشاركة خارج حدود الشاشة")
+                                 "أيقونة المشاركة خارج حدود الشاشة")
+
+        // وضع التحديد يظهر شريط الأفعال السفلي (الكل/بريست/أوتو/مشاركة)
+        // متى وُجدت صور؛ بلا صور يكون زر التحديد معطّلًا فلا شريط.
+        let selectButton = app.descendants(matching: .any)["match-select"].firstMatch
+        XCTAssertTrue(selectButton.waitForExistence(timeout: 5))
+        if selectButton.isEnabled {
+            selectButton.tap()
+            let selectAll = app.descendants(matching: .any)["match-select-all"].firstMatch
+            XCTAssertTrue(selectAll.waitForExistence(timeout: 5),
+                          "شريط أفعال التحديد يجب أن يظهر")
+            XCTAssertTrue(selectAll.isHittable)
+            selectButton.tap()
+        }
 
         let sessionMenu = app.descendants(matching: .any)["match-session-menu"].firstMatch
         XCTAssertTrue(sessionMenu.waitForExistence(timeout: 5))
@@ -72,11 +97,7 @@ final class WaslaUITests: XCTestCase {
         app.launch()
         let cameraItem = app.buttons["section-camera"].firstMatch
         guard cameraItem.waitForExistence(timeout: 5), cameraItem.isHittable else {
-            // على الآيفون قد يكون التنقل مطويًا؛ نبحث عن زر القسم بأي شكل
-            let anyCamera = app.descendants(matching: .any)["section-camera"].firstMatch
-            XCTAssertTrue(anyCamera.waitForExistence(timeout: 5))
-            anyCamera.tap()
-            assertCameraScreen(app)
+            XCTFail("زر قسم الكاميرا يجب أن يظهر قابلًا للضغط في شريط التنقل")
             return
         }
         cameraItem.tap()

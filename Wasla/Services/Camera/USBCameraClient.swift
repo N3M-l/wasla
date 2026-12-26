@@ -21,12 +21,9 @@ final class USBCameraClient: NSObject, @unchecked Sendable {
     override init() {
         super.init()
         browser.delegate = self
-        let mask = ICDeviceTypeMask.camera.rawValue
-            | ICDeviceTypeMask.local.rawValue
-            | ICDeviceTypeMask.remote.rawValue
-        if let deviceMask = ICDeviceTypeMask(rawValue: mask) {
-            browser.browsedDeviceTypeMask = deviceMask
-        }
+        // على iOS لا توجد عضوا local/remote في ICDeviceTypeMask؛
+        // قناع الكاميرا وحده هو المتاح.
+        browser.browsedDeviceTypeMask = .camera
     }
 
     func startDiscovery(onChange: @escaping @Sendable ([DiscoveredCamera]) -> Void) {
@@ -149,8 +146,9 @@ final class USBCameraClient: NSObject, @unchecked Sendable {
     }
 
     func cancelDownload() {
+        // cancelDownload() على الجهاز غير متاحة في iOS؛ إلغاء Progress
+        // هو المسار المتاح، ويُتحقق من الحجم بعدها فلا يُحفظ ناقص كنجاح.
         downloadProgress?.cancel()
-        connectedDevice?.cancelDownload()
     }
 
     // MARK: - داخلي
@@ -166,7 +164,7 @@ final class USBCameraClient: NSObject, @unchecked Sendable {
             displayName: device.name ?? "كاميرا USB",
             manufacturer: nil,
             model: device.name,
-            serialNumber: device.serialNumberString,
+            serialNumber: nil, // serialNumberString غير متاحة في iOS
             firmwareVersion: nil,
             transport: .usb, host: nil,
             capabilities: caps,
@@ -175,9 +173,7 @@ final class USBCameraClient: NSObject, @unchecked Sendable {
     }
 
     private func deviceKey(_ device: ICDevice) -> String {
-        if let serial = device.serialNumberString, !serial.isEmpty {
-            return "serial-\(serial)"
-        }
+        // الرقم التسلسلي غير متاح في iOS؛ المفتاح من البائع/المنتج/الاسم.
         return "usb-\(device.usbVendorID)-\(device.usbProductID)-\(device.name ?? "camera")"
     }
 

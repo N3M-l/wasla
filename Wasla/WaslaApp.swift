@@ -17,15 +17,20 @@ struct WaslaApp: App {
 
     var body: some Scene {
         WindowGroup {
-            switch containerResult {
-            case .success(let container):
-                ContentView()
-                    .environment(\.layoutDirection, .rightToLeft)
-                    .modelContainer(container)
-            case .failure(let error):
-                DatabaseRecoveryView(error: error)
-                    .environment(\.layoutDirection, .rightToLeft)
+            Group {
+                switch containerResult {
+                case .success(let container):
+                    ContentView()
+                        .environment(\.layoutDirection, .rightToLeft)
+                        .modelContainer(container)
+                case .failure(let error):
+                    DatabaseRecoveryView(error: error)
+                        .environment(\.layoutDirection, .rightToLeft)
+                }
             }
+            // مظهر داكن محايد بأسلوب Lightroom على التطبيق كله
+            .preferredColorScheme(.dark)
+            .tint(WaslaTheme.accent)
         }
     }
 }
@@ -36,22 +41,24 @@ struct DatabaseRecoveryView: View {
     let error: Error
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 12) {
             Image(systemName: "externaldrive.badge.exclamationmark")
-                .font(.system(size: 52))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 40, weight: .light))
+                .foregroundStyle(WaslaTheme.textSecondary)
             Text("تعذّر فتح قاعدة بيانات الجلسات")
-                .font(.title2.bold())
+                .font(.headline)
             Text("لم يُحذف أي شيء. أغلق التطبيق وأعد فتحه، وإن تكرر الخطأ استعد جلستك من نسخة احتياطية صدّرتها سابقًا.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .font(.caption)
+                .foregroundStyle(WaslaTheme.textSecondary)
                 .multilineTextAlignment(.center)
             Text(error.localizedDescription)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.caption2)
+                .foregroundStyle(WaslaTheme.textSecondary)
                 .multilineTextAlignment(.center)
         }
-        .padding(32)
+        .padding(28)
         .frame(maxWidth: 520)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .waslaScreen()
     }
 }
