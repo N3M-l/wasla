@@ -235,9 +235,9 @@ extension USBCameraClient: ICCameraDeviceDelegate {
 
     func device(_ device: ICDevice, didEncounterError error: Error?) {}
 
-    func cameraDevice(_ camera: ICCameraDevice, didAdd item: ICCameraItem) {}
+    func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) {}
 
-    func cameraDevice(_ camera: ICCameraDevice, didRemove item: ICCameraItem) {}
+    func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) {}
 
     func cameraDevice(_ camera: ICCameraDevice, didRenameItems items: [ICCameraItem]) {}
 
@@ -250,6 +250,17 @@ extension USBCameraClient: ICCameraDeviceDelegate {
                       for item: ICCameraItem, error: Error?) {}
 
     func cameraDevice(_ camera: ICCameraDevice, didReceivePTPEvent eventData: Data) {}
+
+    func cameraDeviceDidChangeCapability(_ camera: ICCameraDevice) {}
+
+    func cameraDeviceDidRemoveAccessRestriction(_ device: ICDevice) {}
+
+    func cameraDeviceDidEnableAccessRestriction(_ device: ICDevice) {}
+
+    func didRemove(_ device: ICDevice) {
+        devices.removeValue(forKey: deviceKey(device))
+        publishDevices()
+    }
 
     func deviceDidBecomeReady(withCompleteContentCatalog device: ICCameraDevice) {
         if readyGate.claim() {
