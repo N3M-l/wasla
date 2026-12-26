@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import Wasla
 
 final class WaslaTests: XCTestCase {
@@ -133,5 +134,65 @@ final class WaslaTests: XCTestCase {
         XCTAssertThrowsError(try ExportService.exportEdited(photo)) { error in
             XCTAssertEqual(error as? WaslaError, .noPreview(name: "IMG_0002.CR3"))
         }
+    }
+
+    // MARK: - مرجع المحرر: تراجع/إعادة وEXIF والأبيض/الأسود
+
+    func testEditHistoryUndoRedo() {
+        var history = EditHistory()
+        let start = EditSnapshot(edit: EditSettings(), presetName: nil)
+        var edited = EditSettings()
+        edited.exposure = 0.35
+        let after = EditSnapshot(edit: edited, presetName: nil)
+        XCTAssertFalse(history.canUndo)
+        history.record(before: start, current: start)
+        XCTAssertFalse(history.canUndo, "لا تاريخ لتغيير معدوم")
+        history.record(before: start, current: after)
+        XCTAssertTrue(history.canUndo)
+        XCTAssertEqual(history.undo(current: after), start)
+        XCTAssertTrue(history.canRedo)
+        XCTAssertEqual(history.redo(current: start), after)
+        XCTAssertFalse(history.canRedo)
+        history.reset()
+        XCTAssertFalse(history.canUndo)
+    }
+
+    func testPhotoExifFormattingOnlyRealValues() {
+        var exif = PhotoExif()
+        XCTAssertTrue(exif.isEmpty)
+        XCTAssertEqual(exif.stripParts, [])
+        exif.iso = 3200
+        exif.focalLengthMM = 400
+        exif.aperture = 2.8
+        exif.exposureSeconds = 1.0 / 1600
+        XCTAssertEqual(exif.stripParts,
+                       ["ISO 3200", "400mm", "ƒ/2.8", "1/1600s"])
+        XCTAssertEqual(PhotoExif.shutterText(2), "2s")
+        XCTAssertNil(PhotoExif.read(previewData: Data([0x00, 0x01]),
+                                     originalURL: nil, fallbackISO: nil),
+                     "بيانات تالفة لا تخترع EXIF")
+        XCTAssertEqual(PhotoExif.read(previewData: nil, originalURL: nil,
+                                      fallbackISO: 800)?.iso, 800)
+    }
+
+    func testWhitesBlacksActuallyRender() throws {
+        // صورة رمادية صغيرة مولدة فعليًا: الأبيض/الأسود يجب أن
+        // يغيّرا البكسلات، لا أن يكونا منزلقين ميتين.
+        let size = CGSize(width: 32, height: 32)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let gray = renderer.image { context in
+            UIColor(white: 0.5, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let data = try XCTUnwrap(gray.jpegData(compressionQuality: 1))
+        var edit = EditSettings()
+        edit.whites = 100
+        edit.blacks = 100
+        let rendered = try XCTUnwrap(ImageEditor.render(data: data,
+                                                        edit: edit))
+        let neutral = try XCTUnwrap(ImageEditor.render(data: data,
+                                                       edit: EditSettings()))
+        XCTAssertNotEqual(rendered.jpegData(compressionQuality: 1),
+                          neutral.jpegData(compressionQuality: 1))
     }
 }

@@ -64,6 +64,25 @@ enum ImageEditor {
             f.targetNeutral = CIVector(x: CGFloat(6500 - e.temperature), y: CGFloat(e.tint))
             image = f.outputImage ?? image
         }
+        // الأبيض والأسود: منحنى درجات فعلي — الأسود الموجب يرفع
+        // نقطة السواد (بهتان) والسالب يعمّق الظلال، والأبيض الموجب
+        // يرفع الدرجات العليا نحو القص والسالب يخفض نقطة البياض.
+        // (كانت القيمتان في الوصفة والبريستات بلا تطبيق قبل مرجع
+        // المحرر 2026-12-27؛ صارتا تعملان فعلًا.)
+        if e.whites != 0 || e.blacks != 0 {
+            let f = CIFilter.toneCurve()
+            f.inputImage = image
+            let blackLift = max(0, e.blacks / 100 * 0.18)
+            let whitePoint = min(1, 1 + e.whites / 100 * 0.18)
+            f.point0 = CIVector(x: 0, y: CGFloat(blackLift))
+            f.point1 = CIVector(x: 0.25,
+                                y: CGFloat(0.25 + e.blacks / 100 * 0.06))
+            f.point2 = CIVector(x: 0.5, y: 0.5)
+            f.point3 = CIVector(x: 0.75,
+                                y: CGFloat(0.75 + e.whites / 100 * 0.06))
+            f.point4 = CIVector(x: 1, y: CGFloat(whitePoint))
+            image = f.outputImage ?? image
+        }
         // الإضاءات والظلال
         if e.highlights != 0 || e.shadows != 0 {
             let f = CIFilter.highlightShadowAdjust()

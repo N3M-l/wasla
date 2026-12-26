@@ -115,6 +115,12 @@ enum FTPParsing {
     /// مسار آمن للإرسال للخادم: لا أسطر جديدة (حقن أوامر FTP)
     /// ولا اجتياز فوق الجذر الذي اختاره المستخدم.
     static func isSafeRemotePath(_ path: String) -> Bool {
-        !path.contains("\r") && !path.contains("\n") && !path.isEmpty
+        guard !path.isEmpty else { return false }
+        // رفض كل محارف التحكم (CR/LF وغيرها) ضد حقن أوامر FTP،
+        // ورفض مكوّنات الاجتياز فوق الجذر.
+        if path.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+            return false
+        }
+        return !path.split(separator: "/").contains("..")
     }
 }

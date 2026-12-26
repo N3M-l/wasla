@@ -4,7 +4,7 @@ import SwiftUI
 /// الالتقاط الفعلي غير منفذ بعد (يحتاج كاميرا الجهاز أو كاميرا
 /// خارجية — مرحلة لاحقة)، فلا صور بديلة ولا إيهام بنجاح التصوير:
 /// زر البدء معطّل مع شرح صريح حتى يُربط مصدر التقاط حقيقي.
-/// الواجهة بنظام تصميم Lightroom: شريط علوي نحيف وألواح مدمجة.
+/// الواجهة بمرجع المحرر البصري: أسود وأحمر مرجاني وألواح مدمجة.
 struct PhotoboothView: View {
     @State private var eventName = ""
     @State private var shotCount = 3
@@ -24,10 +24,13 @@ struct PhotoboothView: View {
                         Label("معاينة شاشة الضيوف", systemImage: "play.circle.fill")
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
+                            .foregroundStyle(.white)
                             .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(WaslaTheme.accent,
+                                        in: RoundedRectangle(cornerRadius: 10))
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.bordered)
-                    .tint(WaslaTheme.accent)
+                    .buttonStyle(.plain)
                 }
                 .padding(14)
                 .frame(maxWidth: 560)

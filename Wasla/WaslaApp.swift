@@ -28,7 +28,7 @@ struct WaslaApp: App {
                         .environment(\.layoutDirection, .rightToLeft)
                 }
             }
-            // مظهر داكن محايد بأسلوب Lightroom على التطبيق كله
+            // مظهر أسود بأحمر مرجاني (مرجع المحرر 2026-12-27) على التطبيق كله
             .preferredColorScheme(.dark)
             .tint(WaslaTheme.accent)
         }

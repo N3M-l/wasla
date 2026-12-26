@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// في تخزين التطبيق المنظم بالجلسة، والمعاينات والمصغرات كاش قرص —
 /// لا تحميل لكل شيء بالذاكرة، واستعادة آخر جلسة عند فتح التطبيق.
 ///
-/// الواجهة بأسلوب Lightroom Mobile (إعادة تصميم 2026-12-27):
+/// الواجهة بمرجع المحرر البصري (2026-12-27): أسود وأحمر مرجاني،
 /// شبكة مصغرات مربعة كثيفة حافة لحافة، شريط علوي نحيف (جلسة وعدد
 /// وأيقونات)، وشريط أفعال سفلي عند التحديد. ضغط الصورة يفتح المحرر،
 /// وفي وضع التحديد يبدّل تحديدها، والضغط المطول لخيارات الصورة
@@ -24,6 +24,9 @@ struct MatchView: View {
     @State private var isSelecting = false
     @State private var thumbnails: [UUID: Data] = [:]
     @State private var editingPhoto: PhotoItem?
+    /// آخر نسخة معروفة من صورة المحرر: الحفظ عند الإغلاق يعتمد
+    /// عليها إن صُفّر editingPhoto قبل onDisappear.
+    @State private var lastEditingPhoto: PhotoItem?
     @State private var shareURLs: [URL] = []
     @State private var showShare = false
     @State private var statusMessage: String?
@@ -115,14 +118,31 @@ struct MatchView: View {
                 errorMessage = WaslaError.importFailed(reason: error.localizedDescription).errorDescription
             }
         }
-        .sheet(item: $editingPhoto) { photo in
-            EditorView(photo: Binding(
-                get: { editingPhoto ?? photo },
-                set: { editingPhoto = $0 }
-            ))
+        .sheet(isPresented: Binding(
+            get: { editingPhoto != nil },
+            set: { if !$0 { editingPhoto = nil } }
+        )) {
+            if let photo = editingPhoto {
+            EditorView(
+                photo: Binding(
+                    get: { editingPhoto ?? photo },
+                    set: {
+                        editingPhoto = $0
+                        lastEditingPhoto = $0
+                    }
+                ),
+                filmstrip: activeRecords.map { record in
+                    EditorFilmstripItem(id: record.id,
+                                        fileName: record.fileName,
+                                        thumbnailData: thumbnails[record.id])
+                },
+                loadPhoto: { id in await loadEditorPhoto(id: id) },
+                persistPhoto: { item in persist(item) }
+            )
             .presentationDetents([.large])
             .presentationDragIndicator(.hidden)
             .onDisappear { persistEditedPhoto() }
+            }
         }
         .sheet(isPresented: $showShare) { ShareSheet(items: shareURLs) }
         .sheet(isPresented: $showTrash) {
@@ -423,18 +443,11 @@ struct MatchView: View {
                 .foregroundStyle(WaslaTheme.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
-            Button {
+            WaslaPrimaryButton(title: "استيراد الصور",
+                               icon: "square.and.arrow.down",
+                               isDisabled: isBusy || currentSession == nil) {
                 showImportChoice = true
-            } label: {
-                Label("استيراد الصور", systemImage: "square.and.arrow.down")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .padding(.horizontal, 18)
-                    .frame(minHeight: 44)
             }
-            .buttonStyle(.bordered)
-            .tint(WaslaTheme.accent)
-            .disabled(isBusy || currentSession == nil)
             .padding(.top, 4)
         }
         .padding(24)
@@ -944,21 +957,47 @@ struct MatchView: View {
                 errorMessage = WaslaError.noPreview(name: record.fileName).errorDescription
                 return
             }
-            editingPhoto = photoItem(for: record, preview: preview)
+            let item = photoItem(for: record, preview: preview)
+            editingPhoto = item
+            lastEditingPhoto = item
         }
     }
 
     private func persistEditedPhoto() {
-        guard let edited = editingPhoto,
-              let record = allRecords.first(where: { $0.id == edited.id }) else { return }
+        guard let edited = editingPhoto ?? lastEditingPhoto else { return }
+        persist(edited)
+    }
+
+    /// حفظ تعديل صورة واحدة في سجلها وتجديد مصغرتها — عند إغلاق
+    /// المحرر («تم») وعند تبديل الصورة من شريط مصغراته على السواء.
+    private func persist(_ edited: PhotoItem) {
+        guard let record = allRecords.first(where: { $0.id == edited.id })
+        else { return }
         record.edit = edited.edit
         record.appliedPresetName = edited.appliedPresetName
         record.isStarred = edited.isStarred
         record.isRejected = edited.isRejected
         record.rating = SessionLogic.clampedRating(edited.rating)
+        if record.iso == nil, let iso = edited.iso {
+            record.iso = iso
+        }
         currentSession?.updatedAt = Date()
         guard saveContext() else { return }
-        regenerateThumbnail(record: record, preview: edited.previewData, edit: edited.edit)
+        regenerateThumbnail(record: record, preview: edited.previewData,
+                            edit: edited.edit)
+    }
+
+    /// تحميل صورة من جلسة المحرر الحالية بمعاينتها لشريط المصغرات.
+    private func loadEditorPhoto(id: UUID) async -> PhotoItem? {
+        guard let record = activeRecords.first(where: { $0.id == id })
+        else { return nil }
+        let path = record.relativePath
+        let format = record.format
+        let preview = await Task.detached(priority: .userInitiated) {
+            Self.loadPreview(recordID: id, relativePath: path, format: format)
+        }.value
+        guard let preview else { return nil }
+        return photoItem(for: record, preview: preview)
     }
 
     private func regenerateThumbnail(record: PhotoRecord, preview: Data?, edit: EditSettings) {

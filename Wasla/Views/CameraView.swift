@@ -185,7 +185,8 @@ struct CameraView: View {
                             Image(systemName: selectedFiles.contains(file.id)
                                   ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(selectedFiles.contains(file.id)
-                                                 ? .green : .secondary)
+                                                 ? WaslaTheme.accent
+                                                 : .secondary)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(file.fileName).lineLimit(1)
                                 Text(fileDetail(file))

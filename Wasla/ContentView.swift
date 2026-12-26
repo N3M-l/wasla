@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// تنقّل بأسلوب Lightroom Mobile: على الآيفون شريط سفلي بأيقونات
-/// وعناوين صغيرة، وعلى الآيباد شريط جانبي نحيف بنفس النظام.
-/// مظهر داكن محايد مفروض على التطبيق كله، ولون تمييز واحد هادئ.
+/// تنقّل بمرجع المحرر البصري (2026-12-27): أسود وأحمر مرجاني.
+/// على الآيفون شريط سفلي بأيقونات وعناوين صغيرة والمفعّل أحمر،
+/// وعلى الآيباد سكة جانبية نحيفة والمفعّل بخلفية حمراء كما سكة
+/// أدوات المحرر في المرجع. مظهر داكن مفروض على التطبيق كله.
 struct ContentView: View {
     enum Section: String, CaseIterable, Identifiable {
         case match = "مباراة"
@@ -73,7 +74,7 @@ struct ContentView: View {
             WaslaHairline()
             HStack(spacing: 0) {
                 ForEach(Section.allCases) { item in
-                    tabButton(item)
+                    tabButton(item, isRail: false)
                         .frame(maxWidth: .infinity)
                 }
             }
@@ -93,16 +94,16 @@ struct ContentView: View {
                 .lineLimit(1)
                 .padding(.vertical, 12)
             ForEach(Section.allCases) { item in
-                tabButton(item)
+                tabButton(item, isRail: true)
                     .frame(width: 72)
             }
             Spacer(minLength: 4)
         }
         .frame(width: 84)
-        .background(WaslaTheme.panel)
+        .background(WaslaTheme.background)
     }
 
-    private func tabButton(_ item: Section) -> some View {
+    private func tabButton(_ item: Section, isRail: Bool) -> some View {
         let isSelected = section == item
         return Button {
             section = item
@@ -114,13 +115,16 @@ struct ContentView: View {
                     .font(.caption2)
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity, minHeight: 52)
-            .background(isSelected ? WaslaTheme.panelElevated : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 8))
+            .frame(maxWidth: .infinity, minHeight: isRail ? 58 : 52)
+            .background(isRail && isSelected ? WaslaTheme.accent
+                                             : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 10))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(isSelected ? WaslaTheme.accent : WaslaTheme.textSecondary)
+        .foregroundStyle(isRail && isSelected ? .white
+                         : isSelected ? WaslaTheme.accent
+                                      : WaslaTheme.textSecondary)
         .accessibilityIdentifier(item.accessibilityID)
         .accessibilityLabel(item.rawValue)
         .accessibilityAddTraits(isSelected ? .isSelected : [])

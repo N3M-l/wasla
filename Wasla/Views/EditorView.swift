@@ -1,47 +1,156 @@
 import SwiftUI
 
-/// محرر بأسلوب Lightroom Mobile (إعادة تصميم 2026-12-27):
-/// الصورة تملأ المساحة، شريط علوي نحيف، هيستوغرام حقيقي محسوب
-/// من الصورة المعروضة، شريط أدوات سفلي بأيقونات لأقسام المنزلقات
-/// الموجودة فعليًا فقط (بريستات/ضوء/لون/تأثيرات/تفاصيل)، ولوحة
-/// منزلقات مدمجة بقيم رقمية. الضغط المطول على الصورة يعرض الأصل
-/// (قبل/بعد). لا شريط مصغرات: المحرر يستقبل صورة واحدة من شاشة
-/// المباراة، ولا نغيّر تدفق الفتح الحالي.
-/// الرسم في الخلفية مع إلغاء العملية القديمة عند كل تعديل جديد،
-/// ونتائج الأجيال القديمة تُهمل فلا يطغى رسم متأخر على الأحدث.
+/// عنصر شريط مصغرات المحرر: صورة من جلسة المباراة الحالية.
+struct EditorFilmstripItem: Identifiable, Equatable {
+    let id: UUID
+    let fileName: String
+    var thumbnailData: Data?
+}
+
+/// لقطة تعديل واحدة في مكدس التراجع/الإعادة.
+struct EditSnapshot: Equatable {
+    var edit: EditSettings
+    var presetName: String?
+}
+
+/// مكدس تاريخ حقيقي لقيم التعديل: كل تغيير مكتمل (انتهاء سحب
+/// منزلق، بريست، أوتو، لصق، تصفير) يدفع الحالة السابقة،
+/// والتراجع/الإعادة يبدّلان بينها. فارغ يعني زرًا معطّلًا بصدق.
+struct EditHistory {
+    private(set) var past: [EditSnapshot] = []
+    private(set) var future: [EditSnapshot] = []
+    var canUndo: Bool { !past.isEmpty }
+    var canRedo: Bool { !future.isEmpty }
+
+    mutating func record(before: EditSnapshot, current: EditSnapshot) {
+        guard before != current else { return }
+        past.append(before)
+        if past.count > 60 { past.removeFirst(past.count - 60) }
+        future = []
+    }
+
+    mutating func undo(current: EditSnapshot) -> EditSnapshot? {
+        guard let previous = past.popLast() else { return nil }
+        future.append(current)
+        return previous
+    }
+
+    mutating func redo(current: EditSnapshot) -> EditSnapshot? {
+        guard let next = future.popLast() else { return nil }
+        past.append(current)
+        return next
+    }
+
+    mutating func reset() {
+        past = []
+        future = []
+    }
+}
+
+/// هيستوغرام RGB حقيقي محسوب من الصورة المعروضة نفسها.
+struct HistogramData: Equatable, Sendable {
+    var red: [Double] = []
+    var green: [Double] = []
+    var blue: [Double] = []
+    var luminance: [Double] = []
+    var isEmpty: Bool { luminance.isEmpty }
+}
+
+/// محرر بمرجع بصري ملزم (2026-12-27، صورتا آيفون وآيباد):
+/// أسود وألواح ‎#1c1c1e‎ وأحمر مرجاني للتصدير والمفعّل، شريط
+/// علوي نحيف (رجوع/تراجع/إعادة/قبل-بعد/تصدير أحمر)، تبويبات
+/// إضاءة/لون/تأثيرات/تفاصيل بخط أحمر تحت المفعّل على الآيفون،
+/// ولوحة يمين بأقسام قابلة للطي وهيستوغرام RGB وسكة أدوات عمودية
+/// على الآيباد، شريط مصغرات الجلسة بإطار أحمر للحالية وعدّاد
+/// موضع ونسخ/لصق تعديلات وEXIF حقيقي إن وُجد في الملف.
+/// لا أزرار ميتة: قص/أقنعة/إزالة/سجل/بصريات/منحنى/مزامنة غير
+/// منفذة بعد فلا تظهر إطلاقًا؛ الظاهر فقط ما يعمل فعلًا الآن
+/// (تعديل/فلاتر/نسخ-لصق/تقييم). الهيكل يستوعب الباقي لاحقًا.
 struct EditorView: View {
     @Binding var photo: PhotoItem
+    /// صور الجلسة الحالية لشريط المصغرات، بترتيب الشبكة نفسه.
+    let filmstrip: [EditorFilmstripItem]
+    /// تحميل صورة أخرى من الجلسة بمعاينتها عند تبديل المصغرة.
+    let loadPhoto: (UUID) async -> PhotoItem?
+    /// حفظ تعديل الصورة الحالية قبل تبديلها بأخرى من الشريط.
+    let persistPhoto: (PhotoItem) -> Void
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     private var isCompact: Bool { horizontalSizeClass == .compact }
+
     @State private var rendered: UIImage?
     @State private var original: UIImage?
-    @State private var histogramBins: [Double] = []
+    @State private var histogram = HistogramData()
+    @State private var exif: PhotoExif?
     @State private var showOriginal = false
-    @State private var tool: ToolSection = .light
+    @State private var pressOriginal = false
+    @State private var tool: Tool = .edit
+    @State private var section: Section = .light
+    @State private var expandedSection: Section? = .light
+    @State private var history = EditHistory()
+    @State private var dragStart: EditSnapshot?
+    @State private var copiedSnapshot: EditSnapshot?
+    @State private var filmstripItems: [EditorFilmstripItem]
+    @State private var isSwitching = false
     @State private var renderTask: Task<Void, Never>?
     @State private var renderGeneration = 0
     @State private var autoTask: Task<Void, Never>?
     @State private var isAnalyzing = false
+    @State private var isExporting = false
+    @State private var shareURLs: [URL] = []
+    @State private var showShare = false
     @State private var errorMessage: String?
 
-    /// أقسام الأدوات الموجودة فعليًا فقط — لا أزرار لأدوات غير منفذة.
-    private enum ToolSection: String, CaseIterable, Identifiable {
-        case presets = "بريستات"
-        case light = "ضوء"
-        case color = "لون"
-        case effects = "تأثيرات"
-        case detail = "تفاصيل"
+    init(photo: Binding<PhotoItem>,
+         filmstrip: [EditorFilmstripItem] = [],
+         loadPhoto: @escaping (UUID) async -> PhotoItem? = { _ in nil },
+         persistPhoto: @escaping (PhotoItem) -> Void = { _ in }) {
+        _photo = photo
+        self.filmstrip = filmstrip
+        self.loadPhoto = loadPhoto
+        self.persistPhoto = persistPhoto
+        _filmstripItems = State(initialValue: filmstrip)
+    }
+
+    /// الأدوات المنفذة فعليًا فقط — لا قص/أقنعة/إزالة/سجل بعد.
+    private enum Tool: String, CaseIterable, Identifiable {
+        case edit = "تعديل"
+        case filters = "فلاتر"
+        case rating = "تقييم"
         var id: String { rawValue }
         var icon: String {
             switch self {
-            case .presets: return "wand.and.stars"
-            case .light: return "sun.max"
-            case .color: return "paintpalette"
-            case .effects: return "wand.and.rays"
-            case .detail: return "magnifyingglass"
+            case .edit: return "slider.horizontal.3"
+            case .filters: return "square.stack.3d.up"
+            case .rating: return "star"
             }
         }
+    }
+
+    /// أقسام التعديل الأربعة كما في المرجع — لا بصريات بعد.
+    private enum Section: String, CaseIterable, Identifiable {
+        case light = "الإضاءة"
+        case color = "اللون"
+        case effects = "التأثيرات"
+        case detail = "التفاصيل"
+        var id: String { rawValue }
+        var icon: String {
+            switch self {
+            case .light: return "sun.max"
+            case .color: return "circle.hexagongrid"
+            case .effects: return "sparkle"
+            case .detail: return "triangle"
+            }
+        }
+    }
+
+    private var currentIndex: Int? {
+        filmstripItems.firstIndex { $0.id == photo.id }
+    }
+
+    private var currentSnapshot: EditSnapshot {
+        EditSnapshot(edit: photo.edit, presetName: photo.appliedPresetName)
     }
 
     var body: some View {
@@ -49,34 +158,19 @@ struct EditorView: View {
             topBar
             WaslaHairline()
             if isCompact {
-                imageArea
-                toolPanel
-                    .frame(height: 216)
+                compactBody
             } else {
-                HStack(spacing: 0) {
-                    imageArea
-                    Rectangle()
-                        .fill(WaslaTheme.hairline)
-                        .frame(width: 1)
-                    toolPanel
-                        .frame(width: 320)
-                }
+                regularBody
             }
-            WaslaHairline()
-            toolBar
         }
         .waslaScreen()
-        .onAppear {
-            if let data = photo.previewData {
-                original = UIImage(data: data)
-            }
-            rerender()
-        }
+        .onAppear { loadCurrentPhoto() }
         .onChange(of: photo.edit) { rerender() }
         .onDisappear {
             renderTask?.cancel()
             autoTask?.cancel()
         }
+        .sheet(isPresented: $showShare) { ShareSheet(items: shareURLs) }
         .alert("حدث خطأ", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
@@ -87,52 +181,217 @@ struct EditorView: View {
         }
     }
 
-    // MARK: - الشريط العلوي
+    // MARK: - التخطيطان
+
+    /// آيفون: صورة أعلى، تبويبات أقسام، لوحة منزلقات، مصغرات،
+    /// شريط أدوات سفلي — كما مرجع الآيفون.
+    private var compactBody: some View {
+        VStack(spacing: 0) {
+            imageArea
+            if tool == .edit {
+                sectionTabs
+                WaslaHairline()
+            }
+            compactPanel
+                .frame(height: tool == .edit ? 196 : 216)
+            WaslaHairline()
+            filmstripBar(thumbSize: 52)
+            WaslaHairline()
+            bottomToolBar
+        }
+    }
+
+    /// آيباد: سكة أدوات أقصى اليمين، لوحة أقسام، صورة كبيرة
+    /// تحتها EXIF ومصغرات وشريط نسخ/لصق وعدّاد — كما المرجع.
+    private var regularBody: some View {
+        HStack(spacing: 0) {
+            toolRail
+            verticalHairline
+            sidePanel
+                .frame(width: 340)
+            verticalHairline
+            imageColumn
+        }
+    }
+
+    private var verticalHairline: some View {
+        Rectangle()
+            .fill(WaslaTheme.hairline)
+            .frame(width: 1)
+    }
+
+    private var imageColumn: some View {
+        VStack(spacing: 0) {
+            imageArea
+            if let exif, !exif.stripParts.isEmpty {
+                exifStrip(exif)
+                WaslaHairline()
+            }
+            filmstripBar(thumbSize: 72)
+            WaslaHairline()
+            copyPasteBar
+        }
+    }
+
+    // MARK: - الشريط العلوي النحيف الأسود
 
     private var topBar: some View {
-        HStack(spacing: 2) {
-            WaslaIconButton(icon: "xmark", label: "إغلاق المحرر") {
-                dismiss()
+        Group {
+            if isCompact {
+                HStack(spacing: 0) {
+                    backButton(showsTitle: false)
+                    undoButton
+                    redoButton
+                    beforeAfterButton
+                    Spacer(minLength: 4)
+                    exportButton
+                }
+            } else {
+                HStack(spacing: 0) {
+                    backButton(showsTitle: true)
+                    undoButton
+                    redoButton
+                    Spacer(minLength: 4)
+                    beforeAfterButton
+                    exportButton
+                }
+                .overlay {
+                    Text(photo.fileName)
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: 300)
+                        .allowsHitTesting(false)
+                }
             }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(photo.fileName)
-                    .font(.subheadline.weight(.semibold))
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 54)
+        .background(WaslaTheme.background)
+    }
+
+    /// الرجوع هو «تم»: الإغلاق يحفظ التعديل كما كان دائمًا
+    /// (حفظ شاشة المباراة عند اختفاء المحرر).
+    private func backButton(showsTitle: Bool) -> some View {
+        Button {
+            dismiss()
+        } label: {
+            HStack(spacing: 2) {
+                Image(systemName: "chevron.backward")
+                    .font(.system(size: 17, weight: .semibold))
+                if showsTitle {
+                    Text("تحرير")
+                        .font(.headline)
+                        .lineLimit(1)
+                }
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(WaslaTheme.textPrimary)
+        .accessibilityIdentifier("editor-back")
+        .accessibilityLabel("تم — إغلاق المحرر وحفظ التعديل")
+    }
+
+    private var undoButton: some View {
+        WaslaIconButton(icon: "arrow.uturn.backward", label: "تراجع",
+                        isDisabled: !history.canUndo) {
+            if let snapshot = history.undo(current: currentSnapshot) {
+                applySnapshot(snapshot)
+            }
+        }
+        .accessibilityIdentifier("editor-undo")
+    }
+
+    private var redoButton: some View {
+        WaslaIconButton(icon: "arrow.uturn.forward", label: "إعادة",
+                        isDisabled: !history.canRedo) {
+            if let snapshot = history.redo(current: currentSnapshot) {
+                applySnapshot(snapshot)
+            }
+        }
+        .accessibilityIdentifier("editor-redo")
+    }
+
+    private var beforeAfterButton: some View {
+        WaslaIconButton(icon: "rectangle.split.2x1",
+                        label: showOriginal ? "عرض بعد التعديل" : "عرض قبل التعديل",
+                        isSelected: showOriginal,
+                        isDisabled: original == nil) {
+            showOriginal.toggle()
+        }
+        .accessibilityIdentifier("editor-before-after")
+    }
+
+    /// أوتو داخل قسم الإضاءة (الشريط العلوي للمرجع بلا زر إضافي):
+    /// تحليل إضاءة ولون وزاوية فعلي كما كان.
+    private var autoRow: some View {
+        HStack(spacing: 8) {
+            if isAnalyzing {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("جارٍ تحليل الأوتو")
+                Text("جارٍ التحليل…")
+                    .font(.subheadline)
+                    .foregroundStyle(WaslaTheme.textSecondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Text(photo.appliedPresetName ?? "تعديل يدوي")
+            } else {
+                Button {
+                    runAuto()
+                } label: {
+                    Label("أوتو", systemImage: "sparkles")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(WaslaTheme.accent)
+                .disabled(photo.previewData == nil)
+                .accessibilityIdentifier("editor-auto")
+                .accessibilityLabel("أوتو — إضاءة ولون وزاوية")
+            }
+            Spacer(minLength: 4)
+            if let preset = photo.appliedPresetName {
+                Text(preset)
                     .font(.caption2)
                     .foregroundStyle(WaslaTheme.textSecondary)
                     .lineLimit(1)
             }
-            Spacer(minLength: 4)
-            if isAnalyzing {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(width: 44, height: 44)
-                    .accessibilityLabel("جارٍ تحليل الأوتو")
-            } else {
-                WaslaIconButton(icon: "sparkles", label: "أوتو — إضاءة ولون وزاوية",
-                                isDisabled: photo.previewData == nil) {
-                    runAuto()
-                }
-            }
-            Button("تم") { dismiss() }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(WaslaTheme.accent)
-                .frame(minWidth: 44, minHeight: 44)
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 8)
-        .frame(minHeight: 52)
-        .background(WaslaTheme.panel)
     }
 
-    // MARK: - الصورة والهيستوغرام وقبل/بعد
+    /// تصدير أحمر ممتلئ كما المرجع: يصدّر الصورة الحالية المعدّلة
+    /// بنفس مسار التصدير الحالي ويفتح المشاركة، دون إغلاق المحرر
+    /// ودون كسر حفظ «تم».
+    @ViewBuilder
+    private var exportButton: some View {
+        if isExporting {
+            ProgressView()
+                .controlSize(.small)
+                .tint(.white)
+                .frame(width: 92, height: 38)
+                .background(WaslaTheme.accent,
+                            in: RoundedRectangle(cornerRadius: 9))
+                .accessibilityLabel("جارٍ التصدير")
+        } else {
+            WaslaPrimaryButton(title: "تصدير", icon: "square.and.arrow.up",
+                               isDisabled: photo.previewData == nil) {
+                exportCurrent()
+            }
+            .accessibilityIdentifier("editor-export")
+        }
+    }
+
+    // MARK: - الصورة وقبل/بعد
+
+    private var displayOriginal: Bool { showOriginal || pressOriginal }
 
     private var imageArea: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .bottom) {
             Group {
-                if showOriginal, let original {
+                if displayOriginal, let original {
                     Image(uiImage: original)
                         .resizable()
                         .scaledToFit()
@@ -144,7 +403,8 @@ struct EditorView: View {
                     VStack(spacing: 10) {
                         Image(systemName: "photo.badge.exclamationmark")
                             .font(.system(size: 36, weight: .light))
-                        Text(WaslaError.noPreview(name: photo.fileName).errorDescription ?? "")
+                        Text(WaslaError.noPreview(name: photo.fileName)
+                            .errorDescription ?? "")
                             .font(.caption)
                             .multilineTextAlignment(.center)
                     }
@@ -155,150 +415,562 @@ struct EditorView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(10)
+            .padding(isCompact ? 0 : 14)
 
-            if !histogramBins.isEmpty {
-                histogramView
-                    .frame(width: 124, height: 46)
-                    .padding(6)
-                    .background(.black.opacity(0.45),
-                                in: RoundedRectangle(cornerRadius: 6))
-                    .padding(10)
-                    .accessibilityLabel("هيستوغرام إضاءة الصورة المعروضة")
-            }
-
-            if showOriginal {
+            if displayOriginal {
                 Text("قبل")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
                     .background(.black.opacity(0.55), in: Capsule())
-                    .frame(maxWidth: .infinity, maxHeight: .infinity,
-                           alignment: .bottom)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 12)
+            }
+            if isSwitching {
+                ProgressView()
+                    .padding(12)
+                    .background(.black.opacity(0.55),
+                                in: RoundedRectangle(cornerRadius: 10))
+                    .padding(.bottom, 12)
+                    .accessibilityLabel("جارٍ تحميل الصورة")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(WaslaTheme.background)
+        .background(Color.black)
         .contentShape(Rectangle())
         .gesture(
             LongPressGesture(minimumDuration: 0.25)
-                .onChanged { _ in showOriginal = true }
-                .onEnded { _ in showOriginal = false }
+                .onChanged { _ in pressOriginal = true }
+                .onEnded { _ in pressOriginal = false }
         )
         .accessibilityHint("اضغط مطولًا لعرض الصورة قبل التعديل")
     }
 
-    /// هيستوغرام إضاءة حقيقي: أعمدة من قيم محسوبة من الصورة المعروضة.
-    private var histogramView: some View {
-        Canvas { context, size in
-            guard !histogramBins.isEmpty else { return }
-            let barWidth = size.width / CGFloat(histogramBins.count)
-            for (index, value) in histogramBins.enumerated() {
-                let height = max(1, CGFloat(value) * size.height)
-                let rect = CGRect(x: CGFloat(index) * barWidth,
-                                  y: size.height - height,
-                                  width: max(1, barWidth - 0.5),
-                                  height: height)
-                context.fill(Path(rect), with: .color(.white.opacity(0.8)))
+    /// شريط EXIF تحت الصورة (آيباد): قيم حقيقية من الملف فقط،
+    /// ولا يظهر أصلًا إن لم توجد بيانات.
+    private func exifStrip(_ exif: PhotoExif) -> some View {
+        HStack(spacing: 14) {
+            ForEach(Array(exif.stripParts.enumerated()), id: \.offset) { pair in
+                if pair.offset > 0 {
+                    Rectangle()
+                        .fill(WaslaTheme.hairline)
+                        .frame(width: 1, height: 14)
+                }
+                Text(pair.element)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .lineLimit(1)
+                    .environment(\.layoutDirection, .leftToRight)
+            }
+            Spacer(minLength: 4)
+            if let preset = photo.appliedPresetName {
+                Text(preset)
+                    .font(.caption2)
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .lineLimit(1)
             }
         }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 34)
+        .background(WaslaTheme.background)
+        .accessibilityIdentifier("editor-exif")
+        .accessibilityLabel("بيانات التصوير: "
+                            + exif.stripParts.joined(separator: "، "))
     }
 
-    /// حساب هيستوغرام الإضاءة من نسخة مصغرة 96×96 من الصورة
-    /// المعروضة — كلفة صغيرة ثابتة مهما كانت دقة الأصل.
-    private nonisolated static func histogram(from image: UIImage) -> [Double] {
-        guard let cgImage = image.cgImage else { return [] }
-        let width = 96
-        let height = 96
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        guard let context = CGContext(
-            data: &pixels, width: width, height: height,
-            bitsPerComponent: 8, bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return [] }
-        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-        var bins = [Double](repeating: 0, count: 64)
-        for offset in stride(from: 0, to: pixels.count, by: 4) {
-            let luminance = (Double(pixels[offset]) * 0.299
-                             + Double(pixels[offset + 1]) * 0.587
-                             + Double(pixels[offset + 2]) * 0.114) / 255
-            bins[min(63, Int(luminance * 64))] += 1
+    // MARK: - شريط مصغرات الجلسة
+
+    /// مصغرات صور الجلسة الحالية، الحالية بإطار أحمر، والضغط
+    /// يحفظ تعديل الحالية ثم يبدّل إليها.
+    private func filmstripBar(thumbSize: CGFloat) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 6) {
+                    ForEach(filmstripItems) { item in
+                        filmstripCell(item, size: thumbSize)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            }
+            .background(WaslaTheme.background)
+            .accessibilityIdentifier("editor-filmstrip")
+            .onAppear {
+                proxy.scrollTo(photo.id, anchor: .center)
+            }
+            .onChange(of: photo.id) {
+                withAnimation { proxy.scrollTo(photo.id, anchor: .center) }
+            }
         }
-        let peak = max(bins.max() ?? 1, 1)
-        return bins.map { $0 / peak }
+        .frame(height: thumbSize + 16)
     }
 
-    // MARK: - لوحة الأدوات
-
-    private var toolPanel: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                switch tool {
-                case .presets:
-                    presetPanel
-                case .light:
-                    slider("التعريض", \.exposure, -3...3)
-                    slider("التباين", \.contrast, -100...100)
-                    slider("الإضاءات", \.highlights, -100...100)
-                    slider("الظلال", \.shadows, -100...100)
-                case .color:
-                    slider("حرارة اللون", \.temperature, -2000...2000)
-                    slider("الصبغة", \.tint, -100...100)
-                    slider("الحيوية", \.vibrance, -100...100)
-                    slider("التشبع", \.saturation, -100...100)
-                case .effects:
-                    slider("الوضوح", \.clarity, -100...100)
-                    slider("إزالة الضباب", \.dehaze, -100...100)
-                    slider("تسوية الأفق", \.straighten, -15...15)
-                case .detail:
-                    slider("الحدة", \.sharpness, 0...100)
-                    slider("تقليل النويز", \.noiseReduction, 0...100)
+    private func filmstripCell(_ item: EditorFilmstripItem,
+                               size: CGFloat) -> some View {
+        let isCurrent = item.id == photo.id
+        return Button {
+            switchPhoto(to: item)
+        } label: {
+            ZStack {
+                WaslaTheme.panelElevated
+                if let data = item.thumbnailData,
+                   let image = UIImage(data: data) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image(systemName: "photo")
+                        .font(.system(size: 16, weight: .light))
+                        .foregroundStyle(WaslaTheme.textSecondary)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(isCurrent ? WaslaTheme.accent
+                                            : WaslaTheme.hairline,
+                                  lineWidth: isCurrent ? 2.5 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isSwitching)
+        .accessibilityLabel(item.fileName
+                            + (isCurrent ? " — الصورة الحالية" : ""))
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+    }
+
+    // MARK: - شريطا الأدوات والنسخ/اللصق
+
+    /// شريط سفلي آيفون: أيقونات وعناوين صغيرة والمفعّل أحمر،
+    /// للمنفذ فقط (تعديل/فلاتر/نسخ/لصق/تقييم).
+    private var bottomToolBar: some View {
+        HStack(spacing: 0) {
+            toolBarButton(.edit)
+            toolBarButton(.filters)
+            actionBarButton(icon: "doc.on.doc", title: "نسخ",
+                            isDisabled: false) {
+                copyEdits()
+            }
+            actionBarButton(icon: "doc.on.clipboard", title: "لصق",
+                            isDisabled: copiedSnapshot == nil) {
+                pasteEdits()
+            }
+            toolBarButton(.rating)
+        }
+        .padding(.top, 2)
+        .background(WaslaTheme.panel)
+    }
+
+    private func toolBarButton(_ item: Tool) -> some View {
+        let isSelected = tool == item
+        return Button {
+            tool = item
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: item.icon)
+                    .font(.system(size: 18, weight: .regular))
+                Text(item.rawValue)
+                    .font(.caption2)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isSelected ? WaslaTheme.accent
+                                    : WaslaTheme.textSecondary)
+        .accessibilityLabel(item.rawValue)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func actionBarButton(icon: String, title: String,
+                                 isDisabled: Bool,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .regular))
+                Text(title)
+                    .font(.caption2)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(WaslaTheme.textSecondary)
+        .opacity(isDisabled ? 0.35 : 1)
+        .disabled(isDisabled)
+        .accessibilityLabel(title == "نسخ" ? "نسخ التعديلات"
+                                           : "لصق التعديلات")
+    }
+
+    /// سكة أدوات عمودية أقصى يمين الآيباد: المفعّل بخلفية حمراء
+    /// كما المرجع، وللمنفذ فقط.
+    private var toolRail: some View {
+        VStack(spacing: 6) {
+            railButton(.edit)
+            railButton(.filters)
+            railActionButton(icon: "doc.on.doc", title: "نسخ") {
+                copyEdits()
+            }
+            railButton(.rating)
+            Spacer(minLength: 4)
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 6)
+        .frame(width: 72)
+        .background(WaslaTheme.background)
+    }
+
+    private func railButton(_ item: Tool) -> some View {
+        let isSelected = tool == item
+        return Button {
+            tool = item
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: item.icon)
+                    .font(.system(size: 19, weight: .regular))
+                Text(item.rawValue)
+                    .font(.caption2)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isSelected ? .white
+                                        : WaslaTheme.textSecondary)
+            .frame(maxWidth: .infinity, minHeight: 58)
+            .background(isSelected ? WaslaTheme.accent : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.rawValue)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func railActionButton(icon: String, title: String,
+                                  action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 19, weight: .regular))
+                Text(title)
+                    .font(.caption2)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(WaslaTheme.textSecondary)
+            .frame(maxWidth: .infinity, minHeight: 58)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("نسخ التعديلات")
+    }
+
+    /// شريط سفلي آيباد تحت المصغرات: نسخ التعديلات/لصق وعدّاد
+    /// موضع حقيقي — لا مزامنة جماعية (مرحلة 06) فلا زر لها.
+    private var copyPasteBar: some View {
+        HStack(spacing: 8) {
+            copyPasteButton(title: "نسخ التعديلات", icon: "doc.on.doc",
+                            isDisabled: false) {
+                copyEdits()
+            }
+            .accessibilityIdentifier("editor-copy")
+            copyPasteButton(title: "لصق", icon: "doc.on.clipboard",
+                            isDisabled: copiedSnapshot == nil) {
+                pasteEdits()
+            }
+            .accessibilityIdentifier("editor-paste")
+            Spacer(minLength: 4)
+            if let currentIndex, !filmstripItems.isEmpty {
+                Text("\(currentIndex + 1) / \(filmstripItems.count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .lineLimit(1)
+                    .environment(\.layoutDirection, .leftToRight)
+                    .accessibilityIdentifier("editor-counter")
+                    .accessibilityLabel(
+                        "الصورة \(currentIndex + 1) من \(filmstripItems.count)")
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 50)
+        .background(WaslaTheme.panel)
+    }
+
+    private func copyPasteButton(title: String, icon: String,
+                                 isDisabled: Bool,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.subheadline)
+                .lineLimit(1)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(WaslaTheme.textPrimary)
+        .opacity(isDisabled ? 0.35 : 1)
+        .disabled(isDisabled)
+    }
+
+    // MARK: - لوحتا الأدوات
+
+    /// لوحة آيفون تحت التبويبات: محتوى القسم أو الأداة الحالية.
+    private var compactPanel: some View {
+        ScrollView {
+            panelContent
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(WaslaTheme.panel)
+    }
+
+    /// لوحة آيباد اليمين: هيستوغرام RGB أعلى، ثم أقسام قابلة
+    /// للطي أو محتوى الأداة الحالية.
+    private var sidePanel: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if !histogram.isEmpty {
+                    histogramBox
+                        .padding(.horizontal, 14)
+                        .padding(.top, 12)
+                        .padding(.bottom, 6)
+                }
+                if tool == .edit {
+                    ForEach(Section.allCases) { item in
+                        sectionAccordion(item)
+                    }
+                } else {
+                    panelContent
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                }
+            }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(WaslaTheme.panel)
     }
 
+    @ViewBuilder
+    private var panelContent: some View {
+        switch tool {
+        case .edit:
+            sectionSliders(section)
+        case .filters:
+            presetPanel
+        case .rating:
+            ratingPanel
+        }
+    }
+
+    /// تبويبات أقسام آيفون بخط أحمر تحت المفعّل كما المرجع.
+    private var sectionTabs: some View {
+        HStack(spacing: 0) {
+            ForEach(Section.allCases) { item in
+                sectionTab(item)
+            }
+        }
+        .background(WaslaTheme.background)
+    }
+
+    private func sectionTab(_ item: Section) -> some View {
+        let isSelected = section == item
+        return Button {
+            section = item
+            expandedSection = item
+        } label: {
+            VStack(spacing: 5) {
+                Text(item.rawValue)
+                    .font(.subheadline.weight(isSelected ? .semibold
+                                                         : .regular))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Rectangle()
+                    .fill(isSelected ? WaslaTheme.accent : Color.clear)
+                    .frame(height: 2)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isSelected ? WaslaTheme.accent
+                                    : WaslaTheme.textSecondary)
+        .accessibilityLabel(item.rawValue)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// قسم قابل للطي في لوحة الآيباد: أيقونة واسم وسهم،
+    /// والمفتوح يعرض منزلقاته.
+    private func sectionAccordion(_ item: Section) -> some View {
+        let isOpen = expandedSection == item
+        return VStack(spacing: 0) {
+            Button {
+                section = item
+                expandedSection = isOpen ? nil : item
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: item.icon)
+                        .font(.system(size: 16, weight: .regular))
+                        .foregroundStyle(WaslaTheme.textSecondary)
+                    Text(item.rawValue)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: isOpen ? "chevron.up"
+                                             : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(WaslaTheme.textSecondary)
+                }
+                .frame(minHeight: 50)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(WaslaTheme.textPrimary)
+            .padding(.horizontal, 14)
+            .accessibilityLabel(item.rawValue)
+            .accessibilityValue(isOpen ? "مفتوح" : "مطوي")
+            if isOpen {
+                sectionSliders(item)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+            }
+            WaslaHairline()
+                .padding(.horizontal, 14)
+        }
+    }
+
+    /// منزلقات كل قسم — نفس القيم والمديات السابقة، زائد
+    /// الأبيض/الأسود اللذين صارا يعملان في محرك التعديل.
+    @ViewBuilder
+    private func sectionSliders(_ item: Section) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch item {
+            case .light:
+                autoRow
+                sliderRow("التعريض", \.exposure, -3...3, format: .exposure)
+                sliderRow("التباين", \.contrast, -100...100, format: .signed)
+                sliderRow("الإضاءات العالية", \.highlights, -100...100,
+                          format: .signed)
+                sliderRow("الظلال", \.shadows, -100...100, format: .signed)
+                sliderRow("الأبيض", \.whites, -100...100, format: .signed)
+                sliderRow("الأسود", \.blacks, -100...100, format: .signed)
+            case .color:
+                Text("توازن الأبيض")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                sliderRow("الحرارة", \.temperature, -2000...2000,
+                          format: .signed,
+                          gradient: [.blue, .cyan, .white, .yellow, .orange])
+                sliderRow("الصبغة", \.tint, -100...100, format: .signed,
+                          gradient: [.green, .white, .purple])
+                sliderRow("الحيوية", \.vibrance, -100...100, format: .signed)
+                sliderRow("التشبع", \.saturation, -100...100, format: .signed)
+            case .effects:
+                sliderRow("الوضوح", \.clarity, -100...100, format: .signed)
+                sliderRow("إزالة الضباب", \.dehaze, -100...100,
+                          format: .signed)
+                sliderRow("تسوية الأفق", \.straighten, -15...15,
+                          format: .degrees)
+            case .detail:
+                sliderRow("الحدة", \.sharpness, 0...100, format: .plain)
+                sliderRow("تقليل النويز", \.noiseReduction, 0...100,
+                          format: .plain)
+            }
+        }
+    }
+
+    private enum ValueFormat {
+        case signed    // ‎+18 / -42‎ كما المرجع
+        case plain     // ‎42‎
+        case exposure  // ‎+0.35‎
+        case degrees   // ‎+1.2°‎
+
+        func text(_ value: Double) -> String {
+            switch self {
+            case .signed:
+                let rounded = value.rounded()
+                return String(format: "%+.0f", rounded == 0 ? 0 : rounded)
+            case .plain:
+                return String(format: "%.0f", value.rounded())
+            case .exposure:
+                let rounded = (value * 100).rounded() / 100
+                return String(format: "%+.2f", rounded == 0 ? 0 : rounded)
+            case .degrees:
+                let rounded = (value * 10).rounded() / 10
+                return String(format: "%+.1f°", rounded == 0 ? 0 : rounded)
+            }
+        }
+    }
+
+    /// صف منزلق كما المرجع: الاسم يمينًا والقيمة الرمادية يسارًا،
+    /// مسار رفيع (مدرّج لوني للحرارة/الصبغة) ومقبض أبيض، وضغط
+    /// مزدوج على الاسم يصفّر القيمة كما كان.
+    /// الحرارة قيمة إزاحة موقعة لا درجة كلفن مطلقة: لا ادعاء K
+    /// لأن توازن أبيض الصورة الأصلي غير معروف للمحرر.
+    private func sliderRow(_ title: String,
+                           _ keyPath: WritableKeyPath<EditSettings, Double>,
+                           _ range: ClosedRange<Double>,
+                           format: ValueFormat,
+                           gradient: [Color]? = nil) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundStyle(WaslaTheme.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(format.text(photo.edit[keyPath: keyPath]))
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .lineLimit(1)
+                    .environment(\.layoutDirection, .leftToRight)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                performChange { photo.edit[keyPath: keyPath] = 0 }
+            }
+            .accessibilityHint("اضغط مرتين على الاسم لإرجاع القيمة إلى صفر")
+            EditorSlider(
+                value: Binding(
+                    get: { photo.edit[keyPath: keyPath] },
+                    set: { photo.edit[keyPath: keyPath] = $0 }),
+                range: range,
+                gradient: gradient,
+                accessibilityLabel: title,
+                accessibilityValue: format.text(photo.edit[keyPath: keyPath])
+            ) { editing in
+                sliderEditingChanged(editing)
+            }
+        }
+    }
+
+    /// بداية السحب تحفظ لقطة، ونهايته تدفعها في مكدس التراجع.
+    private func sliderEditingChanged(_ editing: Bool) {
+        if editing {
+            dragStart = currentSnapshot
+        } else if let start = dragStart {
+            history.record(before: start, current: currentSnapshot)
+            dragStart = nil
+        }
+    }
+
+    // MARK: - الفلاتر والتقييم
+
     private var presetPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)],
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104),
+                                         spacing: 8)],
                       spacing: 8) {
                 ForEach(PresetLibrary.all) { preset in
-                    let isActive = photo.appliedPresetName == preset.name
-                    Button {
-                        photo.edit = preset.edit
-                        photo.appliedPresetName = preset.name
-                    } label: {
-                        Text(preset.name)
-                            .font(.caption.weight(isActive ? .semibold : .regular))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(isActive ? WaslaTheme.panelElevated
-                                                 : WaslaTheme.background,
-                                        in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .strokeBorder(isActive ? WaslaTheme.accent
-                                                           : WaslaTheme.hairline,
-                                                  lineWidth: 1))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(isActive ? WaslaTheme.accent
-                                              : WaslaTheme.textPrimary)
-                    .accessibilityAddTraits(isActive ? .isSelected : [])
+                    presetButton(preset)
                 }
             }
             Button(role: .destructive) {
-                photo.edit = EditSettings()
-                photo.appliedPresetName = nil
+                performChange {
+                    photo.edit = EditSettings()
+                    photo.appliedPresetName = nil
+                }
             } label: {
                 Label("إرجاع للأصل", systemImage: "arrow.counterclockwise")
                     .font(.subheadline)
@@ -311,66 +983,284 @@ struct EditorView: View {
         }
     }
 
-    private func slider(_ title: String,
-                        _ keyPath: WritableKeyPath<EditSettings, Double>,
-                        _ range: ClosedRange<Double>) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                Text(title)
-                    .font(.caption)
-                    .foregroundStyle(WaslaTheme.textSecondary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(String(format: "%.0f", photo.edit[keyPath: keyPath]))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(WaslaTheme.textPrimary)
-                    .lineLimit(1)
+    private func presetButton(_ preset: Preset) -> some View {
+        let isActive = photo.appliedPresetName == preset.name
+        return Button {
+            performChange {
+                photo.edit = preset.edit
+                photo.appliedPresetName = preset.name
             }
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                photo.edit[keyPath: keyPath] = 0
-            }
-            .accessibilityHint("اضغط مرتين على الاسم لإرجاع القيمة إلى صفر")
-            Slider(value: Binding(
-                get: { photo.edit[keyPath: keyPath] },
-                set: { photo.edit[keyPath: keyPath] = $0 }
-            ), in: range)
-            .tint(WaslaTheme.accent)
-            .frame(minHeight: 32)
+        } label: {
+            Text(preset.name)
+                .font(.caption.weight(isActive ? .semibold : .regular))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(isActive ? WaslaTheme.accentSoft
+                                     : WaslaTheme.background,
+                            in: RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(isActive ? WaslaTheme.accent
+                                               : WaslaTheme.hairline,
+                                      lineWidth: 1))
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .foregroundStyle(isActive ? WaslaTheme.accent
+                                  : WaslaTheme.textPrimary)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
-    // MARK: - شريط الأدوات السفلي
-
-    private var toolBar: some View {
-        HStack(spacing: 0) {
-            ForEach(ToolSection.allCases) { section in
-                let isSelected = tool == section
-                Button {
-                    tool = section
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: section.icon)
-                            .font(.system(size: 18, weight: .regular))
-                        Text(section.rawValue)
-                            .font(.caption2)
-                            .lineLimit(1)
+    /// تقييم حقيقي محفوظ مع الصورة (0...5) ونجمة — نفس حقول
+    /// شبكة المباراة، تُحفظ عند إغلاق المحرر أو تبديل الصورة.
+    private var ratingPanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("التقييم")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            HStack(spacing: 6) {
+                ForEach(1...5, id: \.self) { value in
+                    Button {
+                        photo.rating = photo.rating == value ? 0 : value
+                    } label: {
+                        Image(systemName: value <= photo.rating
+                              ? "star.fill" : "star")
+                            .font(.system(size: 26))
+                            .foregroundStyle(value <= photo.rating
+                                             ? .yellow
+                                             : WaslaTheme.textSecondary)
+                            .frame(width: 48, height: 48)
+                            .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("تقييم \(value)")
+                    .accessibilityAddTraits(photo.rating == value
+                                            ? .isSelected : [])
+                }
+                Spacer(minLength: 4)
+            }
+            HStack(spacing: 10) {
+                Button {
+                    photo.isStarred.toggle()
+                } label: {
+                    Label(photo.isStarred ? "مميزة بنجمة" : "نجمة",
+                          systemImage: photo.isStarred ? "star.fill"
+                                                       : "star")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(isSelected ? WaslaTheme.accent
-                                            : WaslaTheme.textSecondary)
-                .accessibilityLabel(section.rawValue)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .foregroundStyle(photo.isStarred ? .yellow
+                                                 : WaslaTheme.textPrimary)
+                Button {
+                    photo.isRejected.toggle()
+                } label: {
+                    Label(photo.isRejected ? "مرفوضة" : "رفض",
+                          systemImage: photo.isRejected
+                              ? "xmark.circle.fill" : "xmark.circle")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(photo.isRejected ? WaslaTheme.danger
+                                                  : WaslaTheme.textPrimary)
+                Spacer(minLength: 4)
             }
         }
-        .padding(.top, 2)
-        .background(WaslaTheme.panel)
     }
 
-    // MARK: - الرسم والأوتو (كما كانا)
+    // MARK: - هيستوغرام RGB
+
+    private var histogramBox: some View {
+        Canvas { context, size in
+            drawChannel(histogram.luminance, color: .white.opacity(0.35),
+                        context: context, size: size)
+            drawChannel(histogram.red, color: .red.opacity(0.55),
+                        context: context, size: size)
+            drawChannel(histogram.green, color: .green.opacity(0.50),
+                        context: context, size: size)
+            drawChannel(histogram.blue, color: .blue.opacity(0.55),
+                        context: context, size: size)
+        }
+        .frame(height: 92)
+        .padding(8)
+        .background(WaslaTheme.background,
+                    in: RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(WaslaTheme.hairline, lineWidth: 1))
+        .accessibilityIdentifier("editor-histogram")
+        .accessibilityLabel("هيستوغرام ألوان الصورة المعروضة")
+    }
+
+    private func drawChannel(_ bins: [Double], color: Color,
+                             context: GraphicsContext, size: CGSize) {
+        guard bins.count > 1 else { return }
+        var path = Path()
+        path.move(to: CGPoint(x: 0, y: size.height))
+        for (index, value) in bins.enumerated() {
+            let x = size.width * CGFloat(index) / CGFloat(bins.count - 1)
+            let y = size.height * (1 - CGFloat(min(max(value, 0), 1)))
+            path.addLine(to: CGPoint(x: x, y: y))
+        }
+        path.addLine(to: CGPoint(x: size.width, y: size.height))
+        path.closeSubpath()
+        context.fill(path, with: .color(color))
+    }
+
+    /// حساب قنوات RGB والإضاءة من نسخة مصغرة 96×96 من الصورة
+    /// المعروضة — كلفة صغيرة ثابتة مهما كانت دقة الأصل.
+    private nonisolated static func histogram(
+        from image: UIImage) -> HistogramData {
+        guard let cgImage = image.cgImage else { return HistogramData() }
+        let width = 96
+        let height = 96
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(
+            data: &pixels, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return HistogramData() }
+        context.draw(cgImage,
+                     in: CGRect(x: 0, y: 0, width: width, height: height))
+        var red = [Double](repeating: 0, count: 64)
+        var green = [Double](repeating: 0, count: 64)
+        var blue = [Double](repeating: 0, count: 64)
+        var luminance = [Double](repeating: 0, count: 64)
+        for offset in stride(from: 0, to: pixels.count, by: 4) {
+            let r = Double(pixels[offset])
+            let g = Double(pixels[offset + 1])
+            let b = Double(pixels[offset + 2])
+            red[min(63, Int(r / 4))] += 1
+            green[min(63, Int(g / 4))] += 1
+            blue[min(63, Int(b / 4))] += 1
+            let lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255
+            luminance[min(63, Int(lum * 64))] += 1
+        }
+        let peak = max(red.max() ?? 1, green.max() ?? 1,
+                       blue.max() ?? 1, luminance.max() ?? 1, 1)
+        return HistogramData(red: red.map { $0 / peak },
+                             green: green.map { $0 / peak },
+                             blue: blue.map { $0 / peak },
+                             luminance: luminance.map { $0 / peak })
+    }
+
+    // MARK: - أفعال التعديل
+
+    private func applySnapshot(_ snapshot: EditSnapshot) {
+        photo.edit = snapshot.edit
+        photo.appliedPresetName = snapshot.presetName
+    }
+
+    /// تغيير فوري واحد (بريست/تصفير/لصق/أوتو) يدخل مكدس التراجع.
+    private func performChange(_ mutate: () -> Void) {
+        let before = currentSnapshot
+        mutate()
+        history.record(before: before, current: currentSnapshot)
+    }
+
+    /// نسخ إعدادات الصورة الحالية إلى حافظة داخلية داخل الجلسة.
+    private func copyEdits() {
+        copiedSnapshot = currentSnapshot
+    }
+
+    /// لصق الإعدادات المنسوخة على الصورة الحالية — يدخل التراجع.
+    private func pasteEdits() {
+        guard let copiedSnapshot else { return }
+        performChange { applySnapshot(copiedSnapshot) }
+    }
+
+    /// تبديل الصورة من شريط المصغرات: حفظ تعديل الحالية أولًا،
+    /// تحديث مصغرتها محليًا، ثم تحميل التالية بمعاينتها.
+    private func switchPhoto(to item: EditorFilmstripItem) {
+        guard item.id != photo.id, !isSwitching else { return }
+        isSwitching = true
+        let outgoing = photo
+        persistPhoto(outgoing)
+        Task { @MainActor in
+            if let data = outgoing.previewData {
+                let edit = outgoing.edit
+                let thumbnail = await Task.detached(priority: .utility) {
+                    ImageEditor.thumbnailData(data: data, edit: edit)
+                }.value
+                if let thumbnail,
+                   let index = filmstripItems.firstIndex(
+                       where: { $0.id == outgoing.id }) {
+                    filmstripItems[index].thumbnailData = thumbnail
+                }
+            }
+            guard let next = await loadPhoto(item.id) else {
+                isSwitching = false
+                errorMessage = WaslaError.noPreview(name: item.fileName)
+                    .errorDescription
+                return
+            }
+            photo = next
+            history.reset()
+            dragStart = nil
+            showOriginal = false
+            pressOriginal = false
+            isSwitching = false
+            loadCurrentPhoto()
+        }
+    }
+
+    /// تصدير/مشاركة الصورة الحالية المعدّلة بنفس مسار التصدير
+    /// الحالي (ExportService) في الخلفية، دون إغلاق المحرر.
+    private func exportCurrent() {
+        guard !isExporting, photo.previewData != nil else { return }
+        isExporting = true
+        let item = photo
+        Task { @MainActor in
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try ExportService.exportEdited(item) }
+                    .mapError { ($0 as? WaslaError)
+                        ?? .exportFailed(name: item.fileName) }
+            }.value
+            isExporting = false
+            switch result {
+            case .success(let url):
+                shareURLs = [url]
+                showShare = true
+            case .failure(let error):
+                errorMessage = error.errorDescription
+            }
+        }
+    }
+
+    // MARK: - التحميل والرسم والأوتو
+
+    /// تجهيز الصورة الحالية: أصل قبل/بعد، EXIF حقيقي من الملف،
+    /// ثم رسم المعاينة المعدّلة.
+    private func loadCurrentPhoto() {
+        original = photo.previewData.flatMap { UIImage(data: $0) }
+        rendered = nil
+        histogram = HistogramData()
+        exif = nil
+        let photoID = photo.id
+        let previewData = photo.previewData
+        let originalURL = photo.originalURL
+        let fallbackISO = photo.iso
+        Task { @MainActor in
+            let loaded = await Task.detached(priority: .utility) {
+                PhotoExif.read(previewData: previewData,
+                               originalURL: originalURL,
+                               fallbackISO: fallbackISO)
+            }.value
+            guard photo.id == photoID else { return }
+            exif = loaded
+            if photo.iso == nil, let iso = loaded?.iso {
+                photo.iso = iso
+            }
+        }
+        rerender()
+    }
 
     /// رسم معاينة: يلغي السابق، ينتظر لحظة لدمج حركات المنزلق
     /// المتتابعة، ويرسم خارج الواجهة، ويهمل نتيجة أي جيل قديم.
@@ -381,24 +1271,30 @@ struct EditorView: View {
         let generation = renderGeneration
         guard let data = photo.previewData else {
             rendered = nil
-            histogramBins = []
+            histogram = HistogramData()
             return
         }
         let edit = photo.edit
         let name = photo.fileName
         renderTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 80_000_000)
-            guard !Task.isCancelled, generation == renderGeneration else { return }
-            let result = await Task.detached(priority: .userInitiated) { () -> (UIImage?, [Double]) in
+            guard !Task.isCancelled, generation == renderGeneration
+            else { return }
+            let result = await Task.detached(priority: .userInitiated) {
+                () -> (UIImage?, HistogramData) in
                 let image = ImageEditor.render(data: data, edit: edit)
-                return (image, image.map { Self.histogram(from: $0) } ?? [])
+                return (image,
+                        image.map { Self.histogram(from: $0) }
+                            ?? HistogramData())
             }.value
-            guard !Task.isCancelled, generation == renderGeneration else { return }
+            guard !Task.isCancelled, generation == renderGeneration
+            else { return }
             if let image = result.0 {
                 rendered = image
-                histogramBins = result.1
+                histogram = result.1
             } else {
-                errorMessage = WaslaError.renderFailed(name: name).errorDescription
+                errorMessage = WaslaError.renderFailed(name: name)
+                    .errorDescription
             }
         }
     }
@@ -414,8 +1310,116 @@ struct EditorView: View {
             }.value
             isAnalyzing = false
             guard !Task.isCancelled else { return }
-            photo.edit = edit
-            photo.appliedPresetName = "أوتو"
+            performChange {
+                photo.edit = edit
+                photo.appliedPresetName = "أوتو"
+            }
         }
+    }
+}
+
+/// منزلق المرجع: مسار رفيع (مدرّج لوني اختياري للحرارة/الصبغة،
+/// أزرق→أصفر وأخضر→بنفسجي من اليسار لليمين كما المرجع) ومقبض
+/// أبيض وعلامة مركز للقيم ثنائية الاتجاه. اتجاه المسار يسار→يمين
+/// دائمًا كما في المرجع رغم واجهة RTL، والأسماء والقيم حوله RTL.
+struct EditorSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var gradient: [Color]? = nil
+    var accessibilityLabel: String
+    var accessibilityValue: String
+    var onEditingChanged: (Bool) -> Void
+
+    @State private var isDragging = false
+
+    private var fraction: Double {
+        let span = range.upperBound - range.lowerBound
+        guard span > 0 else { return 0 }
+        return min(max((value - range.lowerBound) / span, 0), 1)
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            ZStack(alignment: .leading) {
+                track(width: width)
+                if range.lowerBound < 0, range.upperBound > 0 {
+                    centerTick(width: width)
+                }
+                thumb(width: width)
+            }
+            .frame(height: 32)
+            .contentShape(Rectangle())
+            .gesture(dragGesture(width: width))
+        }
+        .frame(height: 32)
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(accessibilityValue)
+        .accessibilityAdjustableAction { direction in
+            let step = (range.upperBound - range.lowerBound) / 100
+            onEditingChanged(true)
+            switch direction {
+            case .increment:
+                value = min(range.upperBound, value + step)
+            case .decrement:
+                value = max(range.lowerBound, value - step)
+            @unknown default:
+                break
+            }
+            onEditingChanged(false)
+        }
+    }
+
+    @ViewBuilder
+    private func track(width: CGFloat) -> some View {
+        if let gradient {
+            Capsule()
+                .fill(LinearGradient(colors: gradient,
+                                     startPoint: .leading,
+                                     endPoint: .trailing))
+                .frame(width: width, height: 3)
+        } else {
+            Capsule()
+                .fill(Color.white.opacity(0.35))
+                .frame(width: width, height: 3)
+        }
+    }
+
+    private func centerTick(width: CGFloat) -> some View {
+        let zeroFraction = (0 - range.lowerBound)
+            / (range.upperBound - range.lowerBound)
+        return Rectangle()
+            .fill(Color.white.opacity(0.55))
+            .frame(width: 1, height: 9)
+            .offset(x: CGFloat(zeroFraction) * width - 0.5)
+    }
+
+    private func thumb(width: CGFloat) -> some View {
+        Circle()
+            .fill(.white)
+            .frame(width: 18, height: 18)
+            .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+            .offset(x: CGFloat(fraction) * max(width - 18, 0))
+    }
+
+    private func dragGesture(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { gesture in
+                if !isDragging {
+                    isDragging = true
+                    onEditingChanged(true)
+                }
+                let usable = max(width - 18, 1)
+                let position = min(max(gesture.location.x - 9, 0), usable)
+                let newFraction = Double(position / usable)
+                value = range.lowerBound
+                    + newFraction * (range.upperBound - range.lowerBound)
+            }
+            .onEnded { _ in
+                isDragging = false
+                onEditingChanged(false)
+            }
     }
 }
