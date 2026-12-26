@@ -605,24 +605,6 @@ struct MatchView: View {
 
     // MARK: - الاستيراد إلى القرص
 
-    private struct ImportedFile: Sendable {
-        var id: UUID
-        var fileName: String
-        var format: String
-        var fileSize: Int64
-        var fingerprint: String
-        var relativePath: String
-        var previewWidth: Double
-        var previewHeight: Double
-        var hasPreview: Bool
-        var thumbnail: Data?
-    }
-
-    private enum ImportOutcome: Sendable {
-        case imported(ImportedFile)
-        case duplicate(URL)
-        case failed
-    }
 
     private func importFiles(_ urls: [URL], allowDuplicates: Bool) {
         guard let session = currentSession else { return }
@@ -636,7 +618,7 @@ struct MatchView: View {
                 guard isCurrent(generation) else { return }
                 progressText = "استيراد \(index + 1) من \(urls.count): \(url.lastPathComponent)"
                 let outcome = await Task.detached(priority: .userInitiated) {
-                    Self.importOne(url: url, sessionID: sessionID,
+                    SessionImporter.importOne(url: url, sessionID: sessionID,
                                    existing: existing, allowDuplicates: allowDuplicates)
                 }.value
                 guard isCurrent(generation) else { return }
@@ -679,71 +661,6 @@ struct MatchView: View {
                 DiskCache.prune(directory: StorageLayout.previewCache(), capBytes: DiskCache.previewCapBytes)
                 DiskCache.prune(directory: StorageLayout.thumbnailCache(), capBytes: DiskCache.thumbnailCapBytes)
             }
-        }
-    }
-
-    /// نسخ ملف واحد إلى تخزين الجلسة وحساب بصمته واستخراج معاينته.
-    /// الأصل الخارجي يُقرأ فقط ولا يُعدَّل ولا يُحذف.
-    private nonisolated static func importOne(url: URL, sessionID: UUID,
-                                              existing: Set<String>,
-                                              allowDuplicates: Bool) -> ImportOutcome {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let fingerprint: String
-        do {
-            fingerprint = try FileFingerprint.fingerprint(ofFileAt: url)
-        } catch {
-            return .failed
-        }
-        if !allowDuplicates, existing.contains(fingerprint) {
-            return .duplicate(url)
-        }
-        let photoID = UUID()
-        let storedName = "\(photoID.uuidString)-\(BackupService.sanitizedFileName(url.lastPathComponent))"
-        do {
-            let dir = try StorageLayout.ensureDirectory(
-                StorageLayout.sessionOriginals(sessionID: sessionID))
-            let destination = dir.appendingPathComponent(storedName)
-            try FileManager.default.copyItem(at: url, to: destination)
-            StorageLayout.applyFileProtection(destination)
-            // المعاينة من النسخة المنسوخة بذاكرة مماباة لا تحميل كامل
-            let data = try Data(contentsOf: destination, options: [.mappedIfSafe])
-            let ext = url.pathExtension.uppercased()
-            var preview: Data?
-            var previewSize = CGSize.zero
-            if RawFormat.isRaw(extension: ext) {
-                if let extracted = EmbeddedPreviewExtractor.extract(from: data) {
-                    preview = extracted.data
-                    previewSize = extracted.size
-                } else if let ui = UIImage(data: data) {
-                    preview = data
-                    previewSize = ui.size
-                }
-            } else if let ui = UIImage(data: data) {
-                preview = data
-                previewSize = ui.size
-            }
-            var thumbnail: Data?
-            if let preview {
-                try StorageLayout.ensureDirectory(StorageLayout.previewCache())
-                try preview.write(to: StorageLayout.previewCacheURL(photoID: photoID),
-                                  options: [.atomic])
-                thumbnail = ImageEditor.thumbnailData(data: preview, edit: EditSettings())
-                if let thumbnail {
-                    try StorageLayout.ensureDirectory(StorageLayout.thumbnailCache())
-                    try thumbnail.write(to: StorageLayout.thumbnailCacheURL(photoID: photoID),
-                                        options: [.atomic])
-                }
-            }
-            let size = Int64(fingerprint.split(separator: ":").first.flatMap { Int64($0) } ?? 0)
-            return .imported(ImportedFile(
-                id: photoID, fileName: url.lastPathComponent, format: ext,
-                fileSize: size, fingerprint: fingerprint,
-                relativePath: StorageLayout.relativePath(sessionID: sessionID, storedFileName: storedName),
-                previewWidth: Double(previewSize.width), previewHeight: Double(previewSize.height),
-                hasPreview: preview != nil, thumbnail: thumbnail))
-        } catch {
-            return .failed
         }
     }
 

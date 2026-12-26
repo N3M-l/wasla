@@ -66,6 +66,7 @@
 		<string>_canon._tcp</string>
 		<string>_http._tcp</string>
 		<string>_ftp._tcp</string>
+		<string>_ftps._tcp</string>
 	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>

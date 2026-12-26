@@ -117,3 +117,43 @@ enum SessionLogic {
 
     static func clampedRating(_ value: Int) -> Int { min(5, max(0, value)) }
 }
+
+/// كاميرا محفوظة للاقتران وإعادة الاتصال (المرحلة 03).
+/// كلمة المرور ليست هنا أبدًا — في Keychain بمفتاح معرّف هذه الكاميرا.
+@Model
+final class SavedCameraRecord {
+    @Attribute(.unique) var id: UUID
+    var name: String
+    var brandID: String?
+    var modelName: String?
+    /// CameraTransportKind.rawValue
+    var transportRaw: String
+    var host: String
+    var port: Int
+    var username: String
+    var autoReconnect: Bool
+    var createdAt: Date
+    var lastConnectedAt: Date?
+    /// آخر طراز/اسم أعلنته الكاميرا عند اتصال ناجح — للعرض فقط.
+    var lastSeenDescription: String?
+
+    init(id: UUID = UUID(), name: String, brandID: String? = nil,
+         modelName: String? = nil, transportRaw: String,
+         host: String, port: Int, username: String = "",
+         autoReconnect: Bool = false, createdAt: Date = Date()) {
+        self.id = id
+        self.name = name
+        self.brandID = brandID
+        self.modelName = modelName
+        self.transportRaw = transportRaw
+        self.host = host
+        self.port = port
+        self.username = username
+        self.autoReconnect = autoReconnect
+        self.createdAt = createdAt
+    }
+
+    var transport: CameraTransportKind {
+        CameraTransportKind(rawValue: transportRaw) ?? .ptpIP
+    }
+}

@@ -27,6 +27,7 @@ struct ContentView: View {
     }
 
     @State private var section: Section? = .match
+    @StateObject private var cameraEngine = CameraEngine()
 
     var body: some View {
         NavigationSplitView {
@@ -41,10 +42,10 @@ struct ContentView: View {
             .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 260)
         } detail: {
             switch section ?? .match {
-            case .shoot: ShootView()
+            case .shoot: ShootView(engine: cameraEngine)
             case .match: MatchView()
             case .photobooth: PhotoboothView()
-            case .camera: CameraView()
+            case .camera: CameraView(engine: cameraEngine)
             }
         }
         .tint(.red)

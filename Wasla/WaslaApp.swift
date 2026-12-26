@@ -7,7 +7,7 @@ struct WaslaApp: App {
     /// صريحة ولا نسقط بصمت إلى قاعدة ذاكرة مؤقتة تضيّع جلسات المستخدم.
     private let containerResult: Result<ModelContainer, Error> = {
         do {
-            let schema = Schema([SessionRecord.self, PhotoRecord.self])
+            let schema = Schema([SessionRecord.self, PhotoRecord.self, SavedCameraRecord.self])
             let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
             return .success(try ModelContainer(for: schema, configurations: [config]))
         } catch {

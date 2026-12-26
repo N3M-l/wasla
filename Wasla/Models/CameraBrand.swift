@@ -11,6 +11,7 @@ import Foundation
 /// حالة دعم ماركة أو جسم — لا توجد حالة «مدعوم» دون اختبار جهاز.
 enum CameraSupportStatus: String {
     case planned = "مخطط — يحتاج محرك ربط واختبار جهاز"
+    case implementedNeedsDeviceTest = "منفذ بروتوكوليًا — يحتاج اختبار جهاز"
     case needsIdentification = "يحتاج تأكيد الموديل واختبار جهاز"
     // تُضاف حالة «مدعوم ومختبر على جهاز» هنا فقط بعد اختبار فعلي موثق.
 }
@@ -20,6 +21,8 @@ enum CameraConnectionMethod: String, CaseIterable, Identifiable {
     case wifiPTPIP = "واي فاي (PTP/IP)"
     case usb = "USB"
     case ethernet = "شبكة سلكية"
+    case ftp = "FTP/FTPS"
+    case bluetooth = "Bluetooth (اقتران فقط)"
     case vendorAPI = "واجهة الشركة الرسمية"
     case unifiedEngine = "محرك موحد متعدد الماركات"
 
@@ -47,7 +50,7 @@ enum CameraBrandCatalog {
         CameraBrand(
             id: "canon",
             displayName: "Canon — كانون",
-            connectionMethods: [.wifiPTPIP, .usb, .ethernet, .vendorAPI, .unifiedEngine],
+            connectionMethods: [.wifiPTPIP, .usb, .ethernet, .ftp, .bluetooth, .vendorAPI, .unifiedEngine],
             vendorInterfaceNote: "Canon CCAPI للموديلات الحديثة، ويحتاج اعتماد مطوّر من كانون؛ الأجسام الأقدم عبر PTP/IP أو USB",
             rawExtensions: ["CR2", "CR3"],
             status: .planned
@@ -55,15 +58,15 @@ enum CameraBrandCatalog {
         CameraBrand(
             id: "nikon",
             displayName: "Nikon — نيكون",
-            connectionMethods: [.wifiPTPIP, .usb, .ethernet, .unifiedEngine],
-            vendorInterfaceNote: "لا واجهة مطوّر عامة مكافئة؛ المسار العملي PTP/IP وUSB أو محرك موحد",
+            connectionMethods: [.wifiPTPIP, .usb, .ethernet, .ftp, .bluetooth, .unifiedEngine],
+            vendorInterfaceNote: "لا واجهة مطوّر عامة مكافئة؛ المسار العملي PTP/IP وUSB وFTP أو محرك موحد",
             rawExtensions: ["NEF", "NRW"],
             status: .planned
         ),
         CameraBrand(
             id: "sony",
             displayName: "Sony — سوني",
-            connectionMethods: [.wifiPTPIP, .usb, .ethernet, .vendorAPI, .unifiedEngine],
+            connectionMethods: [.wifiPTPIP, .usb, .ethernet, .ftp, .bluetooth, .vendorAPI, .unifiedEngine],
             vendorInterfaceNote: "Sony Camera Remote SDK للموديلات المدعومة منه، بشروط ترخيص سوني؛ وإلا PTP/IP أو محرك موحد",
             rawExtensions: ["ARW"],
             status: .planned
@@ -90,6 +93,22 @@ enum CameraBrandCatalog {
             connectionMethods: [.wifiPTPIP, .usb, .unifiedEngine],
             vendorInterfaceNote: "لا واجهة مطوّر عامة مكافئة؛ المسار العملي PTP/IP وUSB أو محرك موحد",
             rawExtensions: ["ORF"],
+            status: .planned
+        ),
+        CameraBrand(
+            id: "leica",
+            displayName: "Leica — لايكا",
+            connectionMethods: [.wifiPTPIP, .usb, .bluetooth, .unifiedEngine],
+            vendorInterfaceNote: "لا واجهة مطوّر عامة مكافئة؛ المسار العملي PTP/IP وUSB أو محرك موحد",
+            rawExtensions: ["DNG"],
+            status: .planned
+        ),
+        CameraBrand(
+            id: "pentax",
+            displayName: "Pentax — بنتاكس",
+            connectionMethods: [.wifiPTPIP, .usb, .unifiedEngine],
+            vendorInterfaceNote: "لا واجهة مطوّر عامة مكافئة؛ المسار العملي PTP/IP وUSB أو محرك موحد",
+            rawExtensions: ["PEF", "DNG"],
             status: .planned
         ),
         CameraBrand(
@@ -122,20 +141,20 @@ enum PriorityCameras {
         PriorityCameraBody(
             name: "Canon EOS R3",
             brandID: "canon",
-            note: "أولوية اختبار أولى — واي فاي وUSB وشبكة سلكية بحسب قدرات الجسم",
-            status: .planned
+            note: "المحرك جاهز بروتوكوليًا (PTP/IP وFTP وUSB) — يثبت الدعم باتصال وتصفح ونقل على الجسم الفعلي",
+            status: .implementedNeedsDeviceTest
         ),
         PriorityCameraBody(
             name: "Canon EOS R6",
             brandID: "canon",
-            note: "أولوية اختبار أولى — واي فاي وUSB بحسب قدرات الجسم",
-            status: .planned
+            note: "المحرك جاهز بروتوكوليًا (PTP/IP وUSB) — يثبت الدعم باتصال وتصفح ونقل على الجسم الفعلي",
+            status: .implementedNeedsDeviceTest
         ),
         PriorityCameraBody(
             name: "Canon EOS 5D",
             brandID: "canon",
-            note: "أولوية اختبار أولى — يثبت الموديل الدقيق وطريقة الربط عند اختبار الجسم الفعلي",
-            status: .planned
+            note: "الموديل الدقيق غير محسوم؛ الأجيال الأقدم بلا واي فاي مدمج غالبًا فطريقها USB أو قارئ بطاقة",
+            status: .needsIdentification
         ),
         PriorityCameraBody(
             name: "Canon EOS-1D X",
@@ -160,6 +179,7 @@ enum RawFormat {
         "RAF": "fujifilm",
         "RW2": "panasonic",
         "ORF": "om-system",
+        "PEF": "pentax",
         "DNG": "other",
     ]
 

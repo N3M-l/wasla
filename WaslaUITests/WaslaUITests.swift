@@ -63,4 +63,49 @@ final class WaslaUITests: XCTestCase {
         XCTAssertTrue(sessionMenu.frame.width > 44 && sessionMenu.frame.height >= 40,
                       "قائمة الجلسة ظاهرة بهدف لمس مريح")
     }
+
+    /// شاشة الكاميرا (المرحلة 03): حالة الربط والاكتشاف وإضافة
+    /// كاميرا محفوظة ظاهرة وقابلة للضغط على عرض آيفون وآيباد،
+    /// ونموذج الإضافة يفتح ويُغلق دون كسر.
+    func testCameraScreenElements() {
+        let app = XCUIApplication()
+        app.launch()
+        let cameraItem = app.buttons["section-camera"].firstMatch
+        guard cameraItem.waitForExistence(timeout: 5), cameraItem.isHittable else {
+            // على الآيفون قد يكون التنقل مطويًا؛ نبحث عن زر القسم بأي شكل
+            let anyCamera = app.descendants(matching: .any)["section-camera"].firstMatch
+            XCTAssertTrue(anyCamera.waitForExistence(timeout: 5))
+            anyCamera.tap()
+            assertCameraScreen(app)
+            return
+        }
+        cameraItem.tap()
+        assertCameraScreen(app)
+    }
+
+    private func assertCameraScreen(_ app: XCUIApplication) {
+        let status = app.descendants(matching: .any)["camera-status"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 5),
+                      "حالة الربط يجب أن تظهر في شاشة الكاميرا")
+        XCTAssertLessThanOrEqual(status.frame.maxX, app.frame.maxX + 1,
+                                 "حالة الربط خارج حدود الشاشة")
+        let addButton = app.buttons["camera-add"].firstMatch
+        // قد يحتاج تمريرًا للوصول لقسم المحفوظة
+        var attempts = 0
+        while !addButton.isHittable, attempts < 6 {
+            app.swipeUp()
+            attempts += 1
+        }
+        XCTAssertTrue(addButton.exists, "زر إضافة كاميرا يجب أن يوجد")
+        XCTAssertGreaterThanOrEqual(addButton.frame.height, 40,
+                                    "هدف لمس الإضافة أصغر من الحد المريح")
+        if addButton.isHittable {
+            addButton.tap()
+            let hostField = app.textFields["camera-form-host"].firstMatch
+            XCTAssertTrue(hostField.waitForExistence(timeout: 5),
+                          "نموذج إضافة كاميرا يجب أن يفتح بحقل عنوان")
+            let cancel = app.buttons["إلغاء"].firstMatch
+            if cancel.waitForExistence(timeout: 2) { cancel.tap() }
+        }
+    }
 }
