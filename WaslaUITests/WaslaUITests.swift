@@ -40,7 +40,13 @@ final class WaslaUITests: XCTestCase {
         importButton.tap()
         XCTAssertTrue(app.buttons["ملفات صور وRAW"].waitForExistence(timeout: 5),
                       "ضغط الاستيراد يجب أن يفتح خيارات المصدر")
-        app.buttons["إلغاء"].tap()
+        // على الآيباد تظهر الخيارات كفقاعة بلا زر إلغاء: نغلقها بلمس خارجها
+        let cancel = app.buttons["إلغاء"].firstMatch
+        if cancel.waitForExistence(timeout: 2) {
+            cancel.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        }
         XCTAssertGreaterThanOrEqual(importButton.frame.height, 40,
                                     "هدف لمس الاستيراد أصغر من الحد المريح")
 
