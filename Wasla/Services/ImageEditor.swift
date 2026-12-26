@@ -77,7 +77,9 @@ enum ImageEditor {
             f.point0 = CGPoint(x: 0, y: CGFloat(blackLift))
             f.point1 = CGPoint(x: 0.25,
                                 y: CGFloat(0.25 + e.blacks / 100 * 0.06))
-            f.point2 = CGPoint(x: 0.5, y: 0.5)
+            f.point2 = CGPoint(x: 0.5,
+                               y: CGFloat(min(0.65, max(0.35,
+                                   0.5 + (e.blacks + e.whites) / 100 * 0.03))))
             f.point3 = CGPoint(x: 0.75,
                                 y: CGFloat(0.75 + e.whites / 100 * 0.06))
             f.point4 = CGPoint(x: 1, y: CGFloat(whitePoint))
