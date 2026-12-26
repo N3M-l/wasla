@@ -3,7 +3,7 @@ name: Build unsigned IPA
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, dev]
 
 permissions:
   contents: write
@@ -27,6 +27,23 @@ jobs:
         run: |
           set -o pipefail
           { which xcodegen || brew install xcodegen; xcodegen generate; ls -la; } 2>&1 | tee build.log
+
+      - name: Run tests (unit + UI on iPad simulator)
+        run: |
+          set -o pipefail
+          SIM=$(xcrun simctl list devices available | grep -E 'iPad' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          if [ -z "$SIM" ]; then
+            SIM=$(xcrun simctl list devices available | grep -E 'iPhone' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          fi
+          echo "Simulator: $SIM"
+          xcodebuild test \
+            -project Wasla.xcodeproj \
+            -scheme Wasla \
+            -destination "platform=iOS Simulator,id=$SIM" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            2>&1 | tee -a build.log
 
       - name: Build (unsigned)
         id: build
