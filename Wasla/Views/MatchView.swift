@@ -256,8 +256,9 @@ struct MatchView: View {
             Label(currentSession?.name ?? "لا جلسة", systemImage: "folder")
                 .font(isCompact ? .headline : .title3.bold())
                 .lineLimit(1)
+                .frame(minWidth: 120, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
         }
-        .frame(minHeight: 44)
         .accessibilityIdentifier("match-session-menu")
     }
 
