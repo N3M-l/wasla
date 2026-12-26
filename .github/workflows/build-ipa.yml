@@ -28,22 +28,17 @@ jobs:
           set -o pipefail
           { which xcodegen || brew install xcodegen; xcodegen generate; ls -la; } 2>&1 | tee build.log
 
-      - name: Run tests (unit + UI on iPad simulator)
+      - name: Run tests (unit + UI on iPad and iPhone simulators)
         run: |
           set -o pipefail
-          SIM=$(xcrun simctl list devices available | grep -E 'iPad' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
-          if [ -z "$SIM" ]; then
-            SIM=$(xcrun simctl list devices available | grep -E 'iPhone' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
-          fi
-          echo "Simulator: $SIM"
-          xcodebuild test \
-            -project Wasla.xcodeproj \
-            -scheme Wasla \
-            -destination "platform=iOS Simulator,id=$SIM" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            2>&1 | tee -a build.log
+          for KIND in iPad iPhone; do
+            SIM=$(xcrun simctl list devices available | grep -E "$KIND" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+            echo "Simulator ($KIND): $SIM"
+            xcodebuild test -project Wasla.xcodeproj -scheme Wasla \
+              -destination "platform=iOS Simulator,id=$SIM" \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+              2>&1 | tee -a build.log
+          done
 
       - name: Build (unsigned)
         id: build
