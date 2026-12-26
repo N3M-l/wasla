@@ -109,5 +109,11 @@ enum SessionLogic {
         return (active, trashed)
     }
 
+    /// عزل الجلسات: سجلات جلسة واحدة فقط، لا تتسرب صور جلسة لأخرى.
+    static func records<T>(_ items: [T], inSession sessionID: UUID,
+                           sessionIDOf: (T) -> UUID) -> [T] {
+        items.filter { sessionIDOf($0) == sessionID }
+    }
+
     static func clampedRating(_ value: Int) -> Int { min(5, max(0, value)) }
 }

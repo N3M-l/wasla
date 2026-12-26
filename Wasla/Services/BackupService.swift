@@ -33,6 +33,13 @@ enum BackupService {
     }
 
     static let currentVersion = 1
+
+    /// اسم ملف آمن للتخزين: مكوّن أخير فقط، بلا مسارات هاربة.
+    static func sanitizedFileName(_ name: String) -> String {
+        let last = (name as NSString).lastPathComponent
+        let cleaned = last.replacingOccurrences(of: "..", with: "_")
+        return cleaned.isEmpty || cleaned == "." ? "photo" : cleaned
+    }
     static let manifestName = "manifest.json"
     static let filesFolder = "files"
 

@@ -79,6 +79,13 @@ enum StorageLayout {
         thumbnailCache(root: root).appendingPathComponent("\(photoID.uuidString).jpg")
     }
 
+    /// حماية ملفات على القرص: تشفير نظام iOS حتى فتح الجهاز.
+    static func applyFileProtection(_ url: URL) {
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: url.path)
+    }
+
     @discardableResult
     static func ensureDirectory(_ url: URL) throws -> URL {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

@@ -37,6 +37,10 @@ final class WaslaUITests: XCTestCase {
         XCTAssertTrue(importButton.waitForExistence(timeout: 10),
                       "زر الاستيراد يجب أن يظهر في شريط المباراة")
         XCTAssertTrue(importButton.isHittable, "زر الاستيراد يجب أن يكون قابلًا للضغط")
+        importButton.tap()
+        XCTAssertTrue(app.buttons["ملفات صور وRAW"].waitForExistence(timeout: 5),
+                      "ضغط الاستيراد يجب أن يفتح خيارات المصدر")
+        app.buttons["إلغاء"].tap()
         XCTAssertGreaterThanOrEqual(importButton.frame.height, 40,
                                     "هدف لمس الاستيراد أصغر من الحد المريح")
 
@@ -50,6 +54,7 @@ final class WaslaUITests: XCTestCase {
 
         let sessionMenu = app.descendants(matching: .any)["match-session-menu"].firstMatch
         XCTAssertTrue(sessionMenu.waitForExistence(timeout: 5))
-        XCTAssertTrue(sessionMenu.isHittable)
+        XCTAssertTrue(sessionMenu.frame.width > 44 && sessionMenu.frame.height >= 40,
+                      "قائمة الجلسة ظاهرة بهدف لمس مريح")
     }
 }

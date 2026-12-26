@@ -39,6 +39,7 @@ struct MatchView: View {
     @State private var showStorage = false
     @State private var pendingDuplicates: [URL] = []
     @State private var showDuplicateChoice = false
+    @State private var showImportChoice = false
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: isCompact ? 150 : 220), spacing: 16)]
@@ -54,7 +55,7 @@ struct MatchView: View {
 
     private var sessionRecords: [PhotoRecord] {
         guard let session = currentSession else { return [] }
-        return allRecords.filter { $0.sessionID == session.id }
+        return SessionLogic.records(allRecords, inSession: session.id) { $0.sessionID }
     }
 
     private var activeRecords: [PhotoRecord] {
@@ -163,6 +164,14 @@ struct MatchView: View {
                 statusMessage = "تُخطيت \(pendingDuplicates.count) صورة مكررة باختيارك"
                 pendingDuplicates = []
             }
+        }
+        .confirmationDialog("من أين تستورد؟", isPresented: $showImportChoice,
+                            titleVisibility: .visible) {
+            Button("ملفات صور وRAW") { importKind = .files; showImporter = true }
+            Button("مجلد خارجي (SSD / قارئ ذاكرة)") {
+                importKind = .externalFolder; showImporter = true
+            }
+            Button("إلغاء", role: .cancel) {}
         }
         .onDisappear { operationTask?.cancel() }
     }
@@ -367,18 +376,11 @@ struct MatchView: View {
     }
 
     private func importMenu(short: Bool) -> some View {
-        Menu {
-            Button { importKind = .files; showImporter = true } label: {
-                Label("ملفات صور وRAW", systemImage: "photo.on.rectangle")
-            }
-            Button { importKind = .externalFolder; showImporter = true } label: {
-                Label("مجلد خارجي (SSD / قارئ ذاكرة)", systemImage: "externaldrive")
-            }
-        } label: {
+        Button { showImportChoice = true } label: {
             Label("استيراد", systemImage: "square.and.arrow.down")
                 .lineLimit(1)
+                .frame(minHeight: 44)
         }
-        .frame(minHeight: 44)
         .disabled(isBusy || currentSession == nil)
         .accessibilityIdentifier("match-import")
     }
@@ -696,12 +698,13 @@ struct MatchView: View {
             return .duplicate(url)
         }
         let photoID = UUID()
-        let storedName = "\(photoID.uuidString)-\(url.lastPathComponent)"
+        let storedName = "\(photoID.uuidString)-\(BackupService.sanitizedFileName(url.lastPathComponent))"
         do {
             let dir = try StorageLayout.ensureDirectory(
                 StorageLayout.sessionOriginals(sessionID: sessionID))
             let destination = dir.appendingPathComponent(storedName)
             try FileManager.default.copyItem(at: url, to: destination)
+            StorageLayout.applyFileProtection(destination)
             // المعاينة من النسخة المنسوخة بذاكرة مماباة لا تحميل كامل
             let data = try Data(contentsOf: destination, options: [.mappedIfSafe])
             let ext = url.pathExtension.uppercased()
@@ -1144,7 +1147,7 @@ struct MatchView: View {
                 for photo in manifest.photos {
                     guard isCurrent(generation) else { return }
                     let newID = UUID()
-                    let storedName = "\(newID.uuidString)-\(photo.fileName)"
+                    let storedName = "\(newID.uuidString)-\(BackupService.sanitizedFileName(photo.fileName))"
                     let source = folder.appendingPathComponent(BackupService.filesFolder)
                         .appendingPathComponent(photo.storedName)
                     let sessionID = session.id

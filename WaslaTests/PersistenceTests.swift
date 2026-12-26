@@ -166,4 +166,36 @@ final class PersistenceTests: XCTestCase {
             .appendingPathComponent("wasla-empty-\(UUID().uuidString)")
         XCTAssertThrowsError(try BackupService.readAndVerifyArchive(at: empty))
     }
+
+    // MARK: - فحص أمني: مسارات وعزل جلسات
+
+    func testSanitizedFileNameBlocksTraversal() {
+        XCTAssertEqual(BackupService.sanitizedFileName("../../etc/passwd"), "passwd")
+        XCTAssertEqual(BackupService.sanitizedFileName("a/b/IMG_1.CR3"), "IMG_1.CR3")
+        XCTAssertEqual(BackupService.sanitizedFileName(".."), "_")
+        XCTAssertEqual(BackupService.sanitizedFileName(""), "photo")
+        XCTAssertEqual(BackupService.sanitizedFileName("IMG_2.CR3"), "IMG_2.CR3")
+    }
+
+    func testBackupRejectsTraversalStoredName() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wasla-trav-\(UUID().uuidString)")
+        let archive = root.appendingPathComponent("archive", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: archive.appendingPathComponent("files"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var manifest = makeManifest(photoID: UUID(), fingerprint: "4:abcd")
+        manifest.photos[0].storedName = "../escape.CR3"
+        try BackupService.encodeManifest(manifest).write(
+            to: archive.appendingPathComponent(BackupService.manifestName))
+        XCTAssertThrowsError(try BackupService.readAndVerifyArchive(at: archive))
+    }
+
+    func testSessionIsolationFilter() {
+        let a = UUID(), b = UUID()
+        let items: [(String, UUID)] = [("a1", a), ("b1", b), ("a2", a)]
+        XCTAssertEqual(SessionLogic.records(items, inSession: a) { $0.1 }.map(\.0), ["a1", "a2"])
+        XCTAssertEqual(SessionLogic.records(items, inSession: b) { $0.1 }.map(\.0), ["b1"])
+        XCTAssertTrue(SessionLogic.records(items, inSession: UUID()) { $0.1 }.isEmpty)
+    }
 }
