@@ -23,9 +23,44 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.numan.wasla
         PRODUCT_NAME: Wasla
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
-        INFOPLIST_KEY_UILaunchStoryboardName: ""
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: "2"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  WaslaTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: WaslaTests
+    dependencies:
+      - target: Wasla
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.numan.wasla.tests
+        GENERATE_INFOPLIST_FILE: true
+  WaslaUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: WaslaUITests
+    dependencies:
+      - target: Wasla
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.numan.wasla.uitests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_TARGET_NAME: Wasla
+schemes:
+  Wasla:
+    build:
+      targets:
+        Wasla: all
+        WaslaTests: [test]
+        WaslaUITests: [test]
+    test:
+      targets:
+        - WaslaTests
+        - WaslaUITests
+      gatherCoverageData: false

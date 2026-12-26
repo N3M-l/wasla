@@ -1,11 +1,17 @@
 import SwiftUI
 
 /// محرر هادئ: صورة كبيرة، شريط بريستات، ومنزلقات مجمعة.
-/// المعاينة كاملة الدقة، والحدة محفوظة، وفحص 100٪ بالتكبير.
+/// الرسم في الخلفية مع إلغاء العملية القديمة عند كل تعديل جديد،
+/// ونتائج الأجيال القديمة تُهمل فلا يطغى رسم متأخر على الأحدث.
 struct EditorView: View {
     @Binding var photo: PhotoItem
     @Environment(\.dismiss) private var dismiss
     @State private var rendered: UIImage?
+    @State private var renderTask: Task<Void, Never>?
+    @State private var renderGeneration = 0
+    @State private var autoTask: Task<Void, Never>?
+    @State private var isAnalyzing = false
+    @State private var errorMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -16,6 +22,15 @@ struct EditorView: View {
                             .resizable()
                             .scaledToFit()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if photo.previewData == nil {
+                        VStack(spacing: 10) {
+                            Image(systemName: "photo.badge.exclamationmark")
+                                .font(.system(size: 44))
+                            Text(WaslaError.noPreview(name: photo.fileName).errorDescription ?? "")
+                                .multilineTextAlignment(.center)
+                        }
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -28,16 +43,22 @@ struct EditorView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         Button {
-                            if let data = photo.previewData {
-                                photo.edit = AutoEnhance.analyze(data: data, iso: photo.iso)
-                                photo.appliedPresetName = "أوتو"
-                            }
+                            runAuto()
                         } label: {
-                            Label("أوتو — إضاءة ولون وزاوية", systemImage: "sparkles")
+                            if isAnalyzing {
+                                HStack {
+                                    ProgressView()
+                                    Text("جارٍ التحليل…")
+                                }
                                 .frame(maxWidth: .infinity)
+                            } else {
+                                Label("أوتو — إضاءة ولون وزاوية", systemImage: "sparkles")
+                                    .frame(maxWidth: .infinity)
+                            }
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
+                        .disabled(isAnalyzing || photo.previewData == nil)
 
                         group("الإضاءة") {
                             slider("التعريض", \.exposure, -3...3)
@@ -76,6 +97,18 @@ struct EditorView: View {
             }
             .onAppear { rerender() }
             .onChange(of: photo.edit) { rerender() }
+            .onDisappear {
+                renderTask?.cancel()
+                autoTask?.cancel()
+            }
+            .alert("حدث خطأ", isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("حسنًا", role: .cancel) { errorMessage = nil }
+            } message: {
+                Text(errorMessage ?? "")
+            }
         }
     }
 
@@ -121,12 +154,46 @@ struct EditorView: View {
         }
     }
 
+    /// رسم معاينة: يلغي السابق، ينتظر لحظة لدمج حركات المنزلق
+    /// المتتابعة، ويرسم خارج الواجهة، ويهمل نتيجة أي جيل قديم.
     private func rerender() {
-        guard let data = photo.previewData else { return }
+        renderTask?.cancel()
+        renderGeneration += 1
+        let generation = renderGeneration
+        guard let data = photo.previewData else {
+            rendered = nil
+            return
+        }
         let edit = photo.edit
-        Task.detached(priority: .userInitiated) {
-            let image = ImageEditor.render(data: data, edit: edit)
-            await MainActor.run { rendered = image }
+        let name = photo.fileName
+        renderTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            guard !Task.isCancelled, generation == renderGeneration else { return }
+            let image = await Task.detached(priority: .userInitiated) {
+                ImageEditor.render(data: data, edit: edit)
+            }.value
+            guard !Task.isCancelled, generation == renderGeneration else { return }
+            if let image {
+                rendered = image
+            } else {
+                errorMessage = WaslaError.renderFailed(name: name).errorDescription
+            }
+        }
+    }
+
+    private func runAuto() {
+        guard let data = photo.previewData else { return }
+        autoTask?.cancel()
+        isAnalyzing = true
+        let iso = photo.iso
+        autoTask = Task { @MainActor in
+            let edit = await Task.detached(priority: .userInitiated) {
+                AutoEnhance.analyze(data: data, iso: iso)
+            }.value
+            isAnalyzing = false
+            guard !Task.isCancelled else { return }
+            photo.edit = edit
+            photo.appliedPresetName = "أوتو"
         }
     }
 }

@@ -3,28 +3,41 @@ import UIKit
 import Photos
 
 /// استخراج ومشاركة بكامل الجودة: الأبعاد كما هي، JPEG بجودة 0.99،
-/// وبلا تعديل يُسلَّم الملف الأصلي كما هو دون إعادة ضغط.
+/// وبلا تعديل تُسلَّم المعاينة المدمجة كما هي دون إعادة ضغط.
+/// كل تصدير باسم فريد لا يستبدل ملفًا موجودًا، والأخطاء تُرمى لا تُبتلع.
 enum ExportService {
 
-    /// يكتب الصورة المعدّلة في ملف مؤقت جاهز للمشاركة أو الرفع.
-    static func exportEdited(_ photo: PhotoItem) -> URL? {
-        guard let data = photo.previewData else { return nil }
-        let name = (photo.fileName as NSString).deletingPathExtension + "-edited.jpg"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+    /// يكتب الصورة المعدّلة في ملف مؤقت فريد الاسم جاهز للمشاركة.
+    /// - Throws: WaslaError عند غياب المعاينة أو فشل الرسم أو الكتابة.
+    static func exportEdited(_ photo: PhotoItem,
+                             directory: URL = FileManager.default.temporaryDirectory) throws -> URL {
+        guard let data = photo.previewData else {
+            throw WaslaError.noPreview(name: photo.fileName)
+        }
+        let base = (photo.fileName as NSString).deletingPathExtension + "-edited"
+        let url = UniqueFileName.uniqueURL(in: directory, baseName: base, pathExtension: "jpg")
+        let payload: Data
         if photo.edit.isNeutral {
             // بلا تعديل: المعاينة المدمجة كما هي، صفر فقدان
-            try? data.write(to: url)
-            return url
+            payload = data
+        } else {
+            guard let image = ImageEditor.render(data: data, edit: photo.edit),
+                  let jpeg = image.jpegData(compressionQuality: 0.99) else {
+                throw WaslaError.renderFailed(name: photo.fileName)
+            }
+            payload = jpeg
         }
-        guard let image = ImageEditor.render(data: data, edit: photo.edit),
-              let jpeg = image.jpegData(compressionQuality: 0.99) else { return nil }
-        try? jpeg.write(to: url)
+        do {
+            try payload.write(to: url, options: [.atomic])
+        } catch {
+            throw WaslaError.fileWriteFailed(name: url.lastPathComponent)
+        }
         return url
     }
 
     /// حفظ في مكتبة الصور بكامل الدقة.
     static func saveToLibrary(_ photo: PhotoItem) async throws {
-        guard let url = exportEdited(photo) else { return }
+        let url = try exportEdited(photo)
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: url)
         }

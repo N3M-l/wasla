@@ -1,6 +1,6 @@
 import Foundation
 
-struct Preset: Identifiable {
+struct Preset: Identifiable, Sendable {
     let id = UUID()
     let name: String
     let edit: EditSettings

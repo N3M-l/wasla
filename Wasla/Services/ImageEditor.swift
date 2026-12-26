@@ -18,6 +18,21 @@ enum ImageEditor {
         return context.createCGImage(image, from: image.extent)
     }
 
+    /// مصغرة صغيرة تعكس التعديل الحالي — تُصغّر أولًا لتكون رخيصة،
+    /// وتُولّد في الخلفية عند الاستيراد وبعد كل تعديل.
+    static func thumbnailData(data: Data, edit: EditSettings, maxDimension: CGFloat = 480) -> Data? {
+        guard let source = CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
+        let extent = source.extent
+        guard extent.width > 0, extent.height > 0 else { return nil }
+        let scale = min(1, maxDimension / max(extent.width, extent.height))
+        let scaled = scale < 1
+            ? source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            : source
+        let edited = apply(edit, to: scaled)
+        guard let cg = context.createCGImage(edited, from: edited.extent) else { return nil }
+        return UIImage(cgImage: cg).jpegData(compressionQuality: 0.8)
+    }
+
     static func apply(_ e: EditSettings, to input: CIImage) -> CIImage {
         var image = input
 

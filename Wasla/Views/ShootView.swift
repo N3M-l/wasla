@@ -39,12 +39,13 @@ struct ShootView: View {
                 valueButton("الحساسية", "\(iso)") { editingValue = .iso }
                 Spacer()
                 Button {
-                    Task { await camera.capture() }
+                    // الالتقاط معطّل: لا كاميرا موصلة فعليًا بعد.
                 } label: {
                     Circle().fill(.white).frame(width: 72, height: 72)
                         .overlay(Circle().stroke(.red, lineWidth: 4))
                 }
-                .accessibilityLabel("التقاط")
+                .disabled(true)
+                .accessibilityLabel("التقاط — معطّل حتى توصيل كاميرا فعليًا")
             }
         }
         .padding(16)

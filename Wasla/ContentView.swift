@@ -8,6 +8,14 @@ struct ContentView: View {
         case photobooth = "فوتو بوث"
         case camera = "الكاميرا"
         var id: String { rawValue }
+        var accessibilityID: String {
+            switch self {
+            case .shoot: return "section-shoot"
+            case .match: return "section-match"
+            case .photobooth: return "section-photobooth"
+            case .camera: return "section-camera"
+            }
+        }
         var icon: String {
             switch self {
             case .shoot: return "camera.viewfinder"
@@ -27,6 +35,7 @@ struct ContentView: View {
                     .font(.title3)
                     .frame(minHeight: 48)
                     .tag(item)
+                    .accessibilityIdentifier(item.accessibilityID)
             }
             .navigationTitle("وَصلة")
             .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 260)

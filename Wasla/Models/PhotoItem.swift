@@ -2,7 +2,7 @@ import Foundation
 import CoreGraphics
 
 /// إعدادات تعديل غير مدمّرة: تُحفظ كوصفة فوق الملف الأصلي دون تغييره.
-struct EditSettings: Equatable, Codable {
+struct EditSettings: Equatable, Codable, Sendable {
     var exposure: Double = 0        // EV ‏-3...+3
     var contrast: Double = 0        // -100...+100
     var highlights: Double = 0      // -100...+100
@@ -22,7 +22,7 @@ struct EditSettings: Equatable, Codable {
     var isNeutral: Bool { self == EditSettings() }
 }
 
-struct PhotoItem: Identifiable, Equatable {
+struct PhotoItem: Identifiable, Equatable, Sendable {
     let id = UUID()
     var fileName: String
     var format: String              // CR2 / NEF / ARW / RAF / RW2 / ORF / DNG / JPEG ...
@@ -33,6 +33,8 @@ struct PhotoItem: Identifiable, Equatable {
     /// معاينة JPEG المدمجة المستخرجة من RAW، كاملة الدقة.
     var previewData: Data?
     var previewSize: CGSize = .zero
+    /// مصغرة تعكس التعديل الحالي، مولدة في الخلفية (JPEG صغير).
+    var thumbnailData: Data?
     var isStarred = false
     var isRejected = false
     var edit = EditSettings()
@@ -40,7 +42,7 @@ struct PhotoItem: Identifiable, Equatable {
     /// نتيجة التحقق بعد تطبيق بريست جماعي.
     var verification: Verification = .pending
 
-    enum Verification: String {
+    enum Verification: String, Sendable {
         case pending = "بانتظار التحقق"
         case ok = "تم التحقق"
         case needsReview = "يحتاج مراجعة"
