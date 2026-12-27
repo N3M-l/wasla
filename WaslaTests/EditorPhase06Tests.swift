@@ -223,9 +223,9 @@ final class EditorPhase06Tests: XCTestCase {
             CropGeometry.straightenInscribedScale(angleDegrees: 0, aspect: 1.5),
             1, accuracy: 0.001)
         let small = CropGeometry.straightenInscribedScale(
-            degrees: 3, aspect: 1.5)
+            angleDegrees: 3, aspect: 1.5)
         let large = CropGeometry.straightenInscribedScale(
-            degrees: 12, aspect: 1.5)
+            angleDegrees: 12, aspect: 1.5)
         XCTAssertLessThan(small, 1)
         XCTAssertGreaterThan(small, 0.8)
         XCTAssertLessThan(large, small,
