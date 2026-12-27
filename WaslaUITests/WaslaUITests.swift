@@ -55,13 +55,23 @@ final class WaslaUITests: XCTestCase {
         importButton.tap()
         XCTAssertTrue(app.buttons["ملفات صور وRAW"].waitForExistence(timeout: 5),
                       "ضغط الاستيراد يجب أن يفتح خيارات المصدر")
-        // على الآيباد تظهر الخيارات كفقاعة بلا زر إلغاء: نغلقها بلمس خارجها
+        // الحوار يظهر فقاعة بلا زر إلغاء (آيفون وآيباد في
+        // iOS 26): نغلقها بلمس خارجها أعلى الشاشة، لأن لمس
+        // أسفلها يقع داخل ورقة الحوار نفسها فلا تُغلق وتبقى
+        // منطقة الإغلاق حاجبة لأزرار الشريط (isHittable=false).
         let cancel = app.buttons["إلغاء"].firstMatch
         if cancel.waitForExistence(timeout: 2) {
             cancel.tap()
         } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
         }
+        let importChoice = app.buttons["ملفات صور وRAW"].firstMatch
+        let dialogGone = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"),
+            object: importChoice)
+        XCTAssertEqual(XCTWaiter().wait(for: [dialogGone], timeout: 5),
+                       .completed,
+                       "حوار الاستيراد يجب أن يُغلق قبل فحص الشريط")
         XCTAssertGreaterThanOrEqual(importButton.frame.height, 40,
                                     "هدف لمس الاستيراد أصغر من الحد المريح")
 
