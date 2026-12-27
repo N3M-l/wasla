@@ -97,7 +97,7 @@ final class PTPIPClient: @unchecked Sendable {
                 serialNumber: deviceInfo.serialNumber.isEmpty ? nil : deviceInfo.serialNumber,
                 firmwareVersion: deviceInfo.deviceVersion.isEmpty ? nil : deviceInfo.deviceVersion,
                 transport: .ptpIP, host: host,
-                capabilities: deviceInfo.capabilities,
+                capabilities: CameraControlCapabilities.derive(deviceInfo: deviceInfo),
                 batteryPercent: battery,
                 storageDescription: storageText)
         } catch {
@@ -259,10 +259,45 @@ final class PTPIPClient: @unchecked Sendable {
         }
     }
 
+    /// معاملة خام بكود عملية أيًا كان (قياسي أو ماركة) — للتحكم
+    /// في المرحلة 09. البيانات الخارجة تُرسل StartData/Data/EndData
+    /// بعد الطلب كما في مواصفة PTP/IP.
+    func transactRaw(operationCode: UInt16, parameters: [UInt32] = [],
+                     dataOut: Data? = nil)
+        async throws -> (data: Data, response: PTPOperationResponse) {
+        try await perform(operationCode: operationCode,
+                          parameters: parameters,
+                          expectsData: dataOut == nil,
+                          dataOut: dataOut) { _ in }
+    }
+
+    /// تحديث بطارية ومساحة من الكاميرا نفسها؛ nil إن لم تعلنهما.
+    func refreshBatteryAndStorage() async -> (battery: Int?, storage: String?) {
+        var battery: Int?
+        var storage: String?
+        if deviceInfo?.capabilities.contains(.batteryLevel) == true {
+            battery = await readBatteryPercent()
+        }
+        if deviceInfo?.capabilities.contains(.storageInfo) == true {
+            storage = await readStorageDescription()
+        }
+        return (battery, storage)
+    }
+
     /// قلب المعاملة: طلب ← (StartData ← Data* ← EndData) ← رد.
     /// البيانات تُسلَّم على دفعات للمستهلك فلا تُحمل صورة كاملة بالذاكرة.
     private func perform(_ operation: PTPOperation, parameters: [UInt32],
                          expectsData: Bool,
+                         consume: (Data) throws -> Void)
+        async throws -> (data: Data, response: PTPOperationResponse) {
+        try await perform(operationCode: operation.rawValue,
+                          parameters: parameters,
+                          expectsData: expectsData,
+                          dataOut: nil, consume: consume)
+    }
+
+    private func perform(operationCode: UInt16, parameters: [UInt32],
+                         expectsData: Bool, dataOut: Data?,
                          consume: (Data) throws -> Void)
         async throws -> (data: Data, response: PTPOperationResponse) {
         guard let connection = commandConnection else {
@@ -270,9 +305,23 @@ final class PTPIPClient: @unchecked Sendable {
         }
         let tid = nextTransactionID()
         let request = PTPOperationRequest(
-            operation: operation, transactionID: tid,
-            parameters: parameters, expectsData: expectsData)
+            operationCode: operationCode, transactionID: tid,
+            parameters: parameters,
+            dataPhase: dataOut == nil ? .noDataOrDataIn : .dataOut)
         try await connection.send(request.packet().encoded())
+        if let dataOut {
+            var startPayload = Data()
+            startPayload.appendLE(tid)
+            startPayload.appendLE(UInt32(dataOut.count))
+            startPayload.appendLE(UInt32(0))
+            try await connection.send(
+                PTPIPPacket(type: .startData, payload: startPayload).encoded())
+            var endPayload = Data()
+            endPayload.appendLE(tid)
+            endPayload.append(dataOut)
+            try await connection.send(
+                PTPIPPacket(type: .endData, payload: endPayload).encoded())
+        }
 
         var collected = Data()
         var declaredTotal: UInt64?
@@ -322,7 +371,7 @@ final class PTPIPClient: @unchecked Sendable {
                 continue // حدث على قناة الأوامر: نتجاهله هنا
             default:
                 throw CameraEngineError.protocolError(
-                    "حزمة \(packet.type.rawValue) غير متوقعة أثناء عملية \(operation)")
+                    "حزمة \(packet.type.rawValue) غير متوقعة أثناء عملية 0x\(String(operationCode, radix: 16, uppercase: true))")
             }
         }
     }

@@ -28,7 +28,25 @@ final class CameraEngine: ObservableObject {
     @Published private(set) var progressText = ""
     @Published private(set) var transferFraction: Double?
     @Published var statusMessage: String?
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet {
+            // كل خطأ اتصال/نقل/تحكم يُسجل تلقائيًا للتشخيص
+            if let errorMessage, errorMessage != oldValue {
+                DiagnosticLog.shared.log(
+                    .connection, level: .error,
+                    source: connected?.displayName
+                        ?? activeTransport?.arabicName ?? "كاميرا",
+                    message: errorMessage)
+            }
+        }
+    }
+    // تحكم المرحلة 09: ما أعلنته الكاميرا فقط
+    @Published private(set) var controls: [CameraControlState] = []
+    @Published private(set) var liveViewFrameData: Data?
+    @Published private(set) var liveViewActive = false
+    @Published private(set) var liveViewFPS: Double = 0
+    @Published private(set) var capturing = false
+    @Published private(set) var lastCapturedCount = 0
 
     private let ptpClient = PTPIPClient()
     private let ftpClient = FTPClient()
@@ -39,11 +57,26 @@ final class CameraEngine: ObservableObject {
     private var activeTransport: CameraTransportKind?
     private var operationTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
+    private var controlSession: CameraControlSession?
+    private var liveViewTask: Task<Void, Never>?
     private var lastSavedCameraID: UUID?
     private var lastSavedCamera: SavedCameraRecord?
 
     init(secrets: SecretStore = KeychainSecretStore()) {
         self.secrets = secrets
+        usbClient.onNewItems = { [weak self] newFiles in
+            Task { @MainActor in
+                guard let self, self.connected != nil else { return }
+                let known = Set(self.files.map(\.id))
+                let fresh = newFiles.filter { !known.contains($0.id) }
+                if !fresh.isEmpty {
+                    self.files = fresh + self.files
+                    self.statusMessage =
+                        "وصلت \(fresh.count) صورة جديدة من الكاميرا عبر USB — "
+                        + "انقلها إلى الجلسة من شاشة الكاميرا أو التصوير."
+                }
+            }
+        }
     }
 
     var isConnected: Bool { connected != nil }
@@ -169,14 +202,40 @@ final class CameraEngine: ObservableObject {
         lastSavedCameraID = savedID
         files = []
         filesTruncated = false
+        controls = []
+        liveViewFrameData = nil
+        // جلسة تحكم إن توفرت معلومات جهاز PTP على هذه الطريقة
+        switch transport {
+        case .ptpIP:
+            controlSession = ptpClient.deviceInfo.map {
+                CameraControlSession(deviceInfo: $0, transactor: ptpClient)
+            }
+        case .usb:
+            controlSession = usbClient.deviceInfo.map {
+                CameraControlSession(deviceInfo: $0, transactor: usbClient)
+            }
+        case .ftp, .ftps:
+            controlSession = nil // FTP نقل ملفات فقط، لا تحكم
+        }
         state = .connected
+        refreshControls()
+        DiagnosticLog.shared.log(
+            .connection, level: .info, source: info.displayName,
+            message: "اتصلت الكاميرا عبر \(transport.arabicName).")
         statusMessage = "متصلة: \(info.displayName) عبر \(transport.arabicName). "
             + "الحالة تبقى «يحتاج اختبار جهاز» حتى ينجح تصفح ونقل فعليان على هذا الجسم."
     }
 
     func disconnect() {
+        let wasConnected = connected?.displayName
         operationTask?.cancel()
         reconnectTask?.cancel()
+        liveViewTask?.cancel()
+        liveViewTask = nil
+        liveViewActive = false
+        liveViewFrameData = nil
+        controls = []
+        controlSession = nil
         ptpClient.disconnect()
         ftpClient.disconnect()
         usbClient.disconnect()
@@ -184,7 +243,199 @@ final class CameraEngine: ObservableObject {
         activeTransport = nil
         files = []
         state = .idle
+        DiagnosticLog.shared.log(
+            .connection, level: .info,
+            source: wasConnected ?? "كاميرا",
+            message: "قُطع الاتصال بالكاميرا.")
         statusMessage = "قُطع الاتصال بالكاميرا."
+    }
+
+    // MARK: - تحكم وبث والتقاط (المرحلة 09)
+
+    var canLiveView: Bool {
+        connected?.capabilities.contains(.liveView) == true
+            && controlSession != nil
+    }
+    var canCapture: Bool {
+        connected?.capabilities.contains(.remoteCapture) == true
+            && controlSession != nil
+    }
+    var canAutofocus: Bool { controlSession?.canAutofocus == true }
+
+    func refreshControls() {
+        guard let controlSession else { controls = []; return }
+        Task { [weak self] in
+            let read = await controlSession.readControls()
+            await MainActor.run { self?.controls = read }
+        }
+    }
+
+    func setControl(_ state: CameraControlState, raw: Int64) {
+        guard let controlSession else { return }
+        Task { [weak self] in
+            do {
+                let updated = try await controlSession.setControl(state, raw: raw)
+                await MainActor.run {
+                    self?.controls = updated
+                    self?.statusMessage =
+                        "طُبّق \(state.kind.arabicName) وأُعيدت قراءته من الكاميرا."
+                }
+            } catch {
+                await MainActor.run {
+                    self?.errorMessage =
+                        (error as? LocalizedError)?.errorDescription
+                        ?? error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func autofocus() {
+        guard let controlSession else { return }
+        Task { [weak self] in
+            do {
+                try await controlSession.autofocus()
+                await MainActor.run {
+                    self?.statusMessage = "شُغّل التركيز عن بعد."
+                }
+            } catch {
+                await MainActor.run {
+                    self?.errorMessage =
+                        (error as? LocalizedError)?.errorDescription
+                        ?? error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func startLiveView() {
+        guard let controlSession, canLiveView, !liveViewActive else { return }
+        liveViewTask?.cancel()
+        liveViewTask = Task { [weak self] in
+            do {
+                try await controlSession.startLiveView()
+                await MainActor.run {
+                    self?.liveViewActive = true
+                    self?.errorMessage = nil
+                }
+                var frameTimes: [Date] = []
+                while !Task.isCancelled {
+                    let frame = try await controlSession.liveViewFrame()
+                    if let frame {
+                        let now = Date()
+                        frameTimes.append(now)
+                        frameTimes = frameTimes.filter {
+                            now.timeIntervalSince($0) <= 2
+                        }
+                        let fps = Double(frameTimes.count) / 2
+                        await MainActor.run {
+                            self?.liveViewFrameData = frame
+                            self?.liveViewFPS = fps
+                        }
+                    }
+                    try await Task.sleep(nanoseconds: 80_000_000)
+                }
+            } catch is CancellationError {
+                // إيقاف مقصود
+            } catch {
+                await MainActor.run {
+                    self?.errorMessage =
+                        (error as? LocalizedError)?.errorDescription
+                        ?? error.localizedDescription
+                    self?.liveViewActive = false
+                }
+            }
+            await controlSession.stopLiveView()
+            await MainActor.run {
+                self?.liveViewActive = false
+                self?.liveViewFPS = 0
+            }
+        }
+    }
+
+    func stopLiveView() {
+        liveViewTask?.cancel()
+        liveViewTask = nil
+        liveViewActive = false
+        liveViewFPS = 0
+    }
+
+    /// التقاط عن بعد ثم اكتشاف الملفات الجديدة على البطاقة ونقلها
+    /// إلى جلسة المباراة بنفس مسار الاستيراد (بصمة ومكررات).
+    /// بلا جلسة مختارة يبقى الالتقاط على البطاقة ويُبلَّغ صراحة.
+    func capture(session: SessionRecord?,
+                 existingFingerprints: Set<String>,
+                 modelContext: ModelContext?) {
+        guard let controlSession, canCapture, !capturing else { return }
+        capturing = true
+        errorMessage = nil
+        let beforeIDs = files.map(\.id)
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await controlSession.capture()
+                // مهلة كتابة على البطاقة ثم تصفح لاكتشاف الجديد
+                try await Task.sleep(nanoseconds: 1_200_000_000)
+                await MainActor.run {
+                    self.capturing = false
+                    self.statusMessage = "التُقطت صورة عن بعد. "
+                        + "تحديث قائمة البطاقة لاكتشاف الملف الجديد…"
+                    self.browseCard()
+                }
+                // انتظار اكتمال التصفح ثم نقل الجديد إن وُجدت جلسة
+                for _ in 0..<40 {
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                    let done = await MainActor.run {
+                        self.state != .browsing
+                    }
+                    if done { break }
+                }
+                await MainActor.run {
+                    let newIDs = CaptureDiff.newFileIDs(
+                        before: beforeIDs, after: self.files.map(\.id))
+                    self.lastCapturedCount = newIDs.count
+                    if newIDs.isEmpty {
+                        self.statusMessage =
+                            "التُقطت صورة لكن لم يظهر ملف جديد في قائمة البطاقة بعد — "
+                            + "حدّث القائمة من شاشة الكاميرا."
+                    } else if let session, let modelContext {
+                        let fresh = self.files.filter { newIDs.contains($0.id) }
+                        self.statusMessage =
+                            "ظهر \(fresh.count) ملف جديد — يُنقل إلى «\(session.name)»…"
+                        self.transfer(selected: fresh, to: session,
+                                      existingFingerprints: existingFingerprints,
+                                      modelContext: modelContext)
+                    } else {
+                        self.statusMessage =
+                            "ظهر \(newIDs.count) ملف جديد على البطاقة. "
+                            + "اختر جلسة مباراة لنقله تلقائيًا في المرات القادمة."
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    self.capturing = false
+                    self.errorMessage =
+                        (error as? LocalizedError)?.errorDescription
+                        ?? error.localizedDescription
+                }
+            }
+        }
+    }
+
+    /// تحديث بطارية ومساحة متبقية من الكاميرا المتصلة.
+    func refreshBatteryAndStorage() {
+        guard activeTransport == .ptpIP else { return }
+        Task { [weak self] in
+            let result = await self?.ptpClient.refreshBatteryAndStorage()
+            await MainActor.run {
+                guard let self, var info = self.connected else { return }
+                if let battery = result?.battery { info.batteryPercent = battery }
+                if let storage = result?.storage {
+                    info.storageDescription = storage
+                }
+                self.connected = info
+            }
+        }
     }
 
     /// إعادة اتصال تلقائي بتراجع متدرج ما دام التطبيق في المقدمة
@@ -306,7 +557,7 @@ final class CameraEngine: ObservableObject {
                         let record = PhotoRecord(
                             id: imported.id, sessionID: sessionID,
                             fileName: file.fileName, format: imported.format,
-                            fileSize: imported.fileSize,
+                            fileSize: imported.fileSize, iso: imported.iso,
                             fingerprint: imported.fingerprint,
                             relativePath: imported.relativePath,
                             previewWidth: imported.previewWidth,

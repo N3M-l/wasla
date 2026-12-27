@@ -10,6 +10,7 @@ final class WaslaUITests: XCTestCase {
     /// (سفلي آيفون / جانبي نحيف آيباد) بأقسامه الأربعة ظاهر.
     func testLaunchShowsSections() {
         let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI"]
         app.launch()
         let importButton = app.descendants(matching: .any)["match-import"].firstMatch
         XCTAssertTrue(importButton.waitForExistence(timeout: 10),
@@ -29,6 +30,7 @@ final class WaslaUITests: XCTestCase {
     /// التنقل إلى قسم الكاميرا من شريط التنقل.
     func testNavigateToCameraSection() {
         let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI"]
         app.launch()
         let cameraItem = app.buttons["section-camera"].firstMatch
         XCTAssertTrue(cameraItem.waitForExistence(timeout: 5))
@@ -44,6 +46,7 @@ final class WaslaUITests: XCTestCase {
     /// يُشغَّل على محاكي آيفون أيضًا متى شملته خطوة الاختبار في CI.
     func testMatchToolbarElementsAreVisibleAndHittable() {
         let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI"]
         app.launch()
         let importButton = app.descendants(matching: .any)["match-import"].firstMatch
         XCTAssertTrue(importButton.waitForExistence(timeout: 10),
@@ -94,6 +97,7 @@ final class WaslaUITests: XCTestCase {
     /// ونموذج الإضافة يفتح ويُغلق دون كسر.
     func testCameraScreenElements() {
         let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI"]
         app.launch()
         let cameraItem = app.buttons["section-camera"].firstMatch
         guard cameraItem.waitForExistence(timeout: 5), cameraItem.isHittable else {
@@ -111,6 +115,7 @@ final class WaslaUITests: XCTestCase {
     /// لعنصر مميز من كل قسم قبل لقطته.
     func testCaptureSectionScreenshots() {
         let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI"]
         app.launch()
 
         let sections: [(button: String, marker: XCUIElement, name: String)] = [
@@ -139,6 +144,28 @@ final class WaslaUITests: XCTestCase {
                           "العنصر المميز لقسم \(section.name) يجب أن يظهر قبل اللقطة")
             attachScreenshot(of: app, name: section.name)
         }
+    }
+
+
+    /// شاشة الاستقبال الفوري (المرحلة 04): تفتح من شريط المباراة،
+    /// حالة التشغيل وزر البدء ظاهران، ولقطة للفحص البصري.
+    func testReceiveScreen() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI"]
+        app.launch()
+        let receive = app.descendants(matching: .any)["match-receive"].firstMatch
+        XCTAssertTrue(receive.waitForExistence(timeout: 10),
+                      "زر الاستقبال الفوري يجب أن يظهر في شريط المباراة")
+        XCTAssertTrue(receive.isHittable)
+        XCTAssertGreaterThanOrEqual(receive.frame.height, 44)
+        receive.tap()
+        let status = app.descendants(matching: .any)["receive-status"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 5),
+                      "حالة الاستقبال يجب أن تظهر")
+        let start = app.descendants(matching: .any)["receive-start"].firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 5),
+                      "زر تشغيل الاستقبال يجب أن يظهر")
+        attachScreenshot(of: app, name: "05-receive")
     }
 
     private func attachScreenshot(of app: XCUIApplication, name: String) {
@@ -184,5 +211,197 @@ final class WaslaUITests: XCTestCase {
             let cancel = app.buttons["إلغاء"].firstMatch
             if cancel.waitForExistence(timeout: 2) { cancel.tap() }
         }
+    }
+}
+
+extension WaslaUITests {
+    /// زر الفرز الذكي (المرحلة 07) في شريط المباراة العلوي:
+    /// ظاهر بهدف لمس كافٍ على الآيفون والآيباد، معطّل بصدق
+    /// عند خلو الجلسة من الصور.
+    func testSmartSortButtonExistsInMatchToolbar() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI"]
+        app.launch()
+        let button = app.descendants(matching: .any)["match-smart-sort"]
+            .firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10),
+                      "زر الفرز الذكي يجب أن يظهر في شريط المباراة")
+        XCTAssertGreaterThanOrEqual(button.frame.height, 44,
+                                    "هدف لمس الفرز الذكي أصغر من 44")
+        XCTAssertGreaterThanOrEqual(button.frame.width, 44,
+                                    "هدف لمس الفرز الذكي أضيق من 44")
+    }
+}
+
+extension WaslaUITests {
+    /// المرحلة 10: لقطات كل الأقسام ليلي/نهاري × عربي/إنجليزي
+    /// عبر وسائط إقلاع، للفحص البصري قبل التسليم.
+    func testAppearanceLanguageScreenshots() {
+        let combos: [(appearance: String, language: String)] = [
+            ("dark", "ar"), ("light", "ar"), ("dark", "en"), ("light", "en"),
+        ]
+        let sections = ["section-match", "section-shoot", "section-photobooth",
+                        "section-camera", "section-settings"]
+        for combo in combos {
+            let app = XCUIApplication()
+            app.launchArguments = ["-wasla.resetUI",
+                                   "-wasla.appearance", combo.appearance,
+                                   "-wasla.language", combo.language]
+            app.launch()
+            for section in sections {
+                let button = app.buttons[section].firstMatch
+                XCTAssertTrue(button.waitForExistence(timeout: 10),
+                              "\(section) يجب أن يظهر (\(combo.appearance)/\(combo.language))")
+                XCTAssertTrue(button.isHittable, "\(section) قابل للضغط")
+                XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+                button.tap()
+                let attachment = XCTAttachment(screenshot: app.screenshot())
+                attachment.name = "phase10-\(combo.appearance)-\(combo.language)-\(section)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+            app.terminate()
+        }
+    }
+
+    /// الإعدادات: مبدّلا المظهر واللغة والإصدار ظاهرون.
+    func testSettingsScreen() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI"]
+        app.launch()
+        let settings = app.buttons["section-settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["settings-appearance"]
+            .firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["settings-language"]
+            .firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["settings-version"]
+            .firstMatch.exists)
+    }
+}
+
+extension WaslaUITests {
+    /// شاشة التشخيص من الإعدادات: تصدير ونسخ ومسح وتصفية
+    /// ظاهرة بأهداف لمس كافية، ولقطة للفحص البصري.
+    func testDiagnosticsScreen() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI"]
+        app.launch()
+        let settings = app.buttons["section-settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let entry = app.buttons["settings-diagnostics"].firstMatch
+        var attempts = 0
+        while !entry.isHittable, attempts < 8 {
+            app.swipeUp()
+            attempts += 1
+        }
+        XCTAssertTrue(entry.exists, "مدخل التشخيص يجب أن يوجد في الإعدادات")
+        XCTAssertGreaterThanOrEqual(entry.frame.height, 44)
+        entry.tap()
+        for identifier in ["diagnostics-export", "diagnostics-copy",
+                           "diagnostics-clear", "diagnostics-close"] {
+            let element = app.descendants(matching: .any)[identifier]
+                .firstMatch
+            XCTAssertTrue(element.waitForExistence(timeout: 5),
+                          "\(identifier) يجب أن يظهر في شاشة التشخيص")
+            XCTAssertGreaterThanOrEqual(element.frame.height, 44,
+                                        "\(identifier) هدف لمسه أصغر من 44")
+        }
+        attachScreenshot(of: app, name: "06-diagnostics")
+        app.buttons["diagnostics-close"].firstMatch.tap()
+    }
+
+    /// مكتبة مزروعة بصور فعلية عبر مسار الاستيراد الحقيقي:
+    /// شبكة، فتح محرر، رجوع، تحديد الكل، وورقة تعديل وتصدير.
+    func testSeededLibraryEditorAndExportSheet() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo"]
+        app.launch()
+        let photo = app.descendants(matching: .any)["match-photo-SEED0001.jpg"]
+            .firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 15),
+                      "صور البذرة يجب أن تظهر في شبكة المباراة")
+        attachScreenshot(of: app, name: "07-library-seeded")
+        photo.tap()
+        let back = app.descendants(matching: .any)["editor-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10),
+                      "المحرر يجب أن يفتح بضغطة على الصورة")
+        attachScreenshot(of: app, name: "08-editor-seeded")
+        back.tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 10),
+                      "الرجوع من المحرر يعيد الشبكة")
+
+        let select = app.descendants(matching: .any)["match-select"]
+            .firstMatch
+        XCTAssertTrue(select.waitForExistence(timeout: 5))
+        XCTAssertTrue(select.isEnabled, "التحديد مفعّل مع وجود صور")
+        select.tap()
+        let selectAll = app.descendants(matching: .any)["match-select-all"]
+            .firstMatch
+        XCTAssertTrue(selectAll.waitForExistence(timeout: 5))
+        selectAll.tap()
+        let editExport = app.descendants(matching: .any)["match-edit-export"]
+            .firstMatch
+        XCTAssertTrue(editExport.waitForExistence(timeout: 5),
+                      "زر تعديل وتصدير الجماعي يجب أن يظهر بعد التحديد")
+        XCTAssertTrue(editExport.isHittable)
+        editExport.tap()
+        // ورقة التصدير: قالب وتنفيذ ظاهر أو زر إغلاق/إلغاء
+        let deadline = Date().addingTimeInterval(8)
+        var sheetVisible = false
+        while Date() < deadline, !sheetVisible {
+            sheetVisible = app.staticTexts["قالب التصدير"].firstMatch.exists
+                || app.buttons["إلغاء"].firstMatch.exists
+            if !sheetVisible {
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+        }
+        XCTAssertTrue(sheetVisible, "ورقة تعديل وتصدير يجب أن تفتح")
+        attachScreenshot(of: app, name: "09-export-sheet")
+    }
+
+    /// أفقي: كل الأقسام تُفتح وتلتقط بلا انكسار تنقل.
+    func testLandscapeSectionScreenshots() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo"]
+        app.launch()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for section in ["section-match", "section-shoot",
+                        "section-photobooth", "section-camera",
+                        "section-settings"] {
+            let button = app.buttons[section].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 10),
+                          "\(section) أفقيًا يجب أن يظهر")
+            XCTAssertTrue(button.isHittable, "\(section) أفقيًا قابل للضغط")
+            button.tap()
+            Thread.sleep(forTimeInterval: 0.6)
+            attachScreenshot(of: app, name: "landscape-\(section)")
+        }
+    }
+
+    /// استعادة حالة الواجهة والجلسة بعد إنهاء التطبيق وإعادة فتحه.
+    func testRelaunchRestoresSectionAndSeededSession() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo"]
+        app.launch()
+        let photo = app.descendants(matching: .any)["match-photo-SEED0001.jpg"]
+            .firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 15))
+        app.buttons["section-camera"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["camera-status"]
+            .firstMatch.waitForExistence(timeout: 5))
+        app.terminate()
+        // بلا resetUI: آخر قسم والجلسة المزروعة يجب أن يبقيا
+        app.launchArguments = ["-wasla.seedDemo"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["camera-status"]
+            .firstMatch.waitForExistence(timeout: 10),
+                      "آخر قسم يجب أن يُستعاد بعد إعادة الإطلاق")
+        app.buttons["section-match"].firstMatch.tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 10),
+                      "جلسة الصور يجب أن تبقى بعد إعادة الإطلاق")
     }
 }

@@ -7,6 +7,9 @@ enum WaslaError: LocalizedError, Equatable, Sendable {
     case noPreview(name: String)
     case renderFailed(name: String)
     case unsupportedFormat(extension: String)
+    /// RAW معروف الصيغة لكن نظام هذا الجهاز لا يفكّه (ولا معاينة
+    /// مدمجة قابلة للعرض) — رسالة صريحة بدل ادعاء معالجة RAW.
+    case unsupportedRaw(name: String, format: String)
     case exportFailed(name: String)
     case importFailed(reason: String)
 
@@ -22,6 +25,8 @@ enum WaslaError: LocalizedError, Equatable, Sendable {
             return "فشلت معالجة الصورة «\(name)»."
         case .unsupportedFormat(let ext):
             return "الصيغة «\(ext)» غير مدعومة في هذا الإصدار."
+        case .unsupportedRaw(let name, let format):
+            return "نظام هذا الجهاز لا يستطيع فكّ ملف \(format) «\(name)» ولا توجد فيه معاينة مدمجة قابلة للعرض. الأصل محفوظ كما هو؛ جرّب التصدير من جهاز أو إصدار نظام أحدث، أو أرسل نسخة JPEG من الكاميرا."
         case .exportFailed(let name):
             return "فشل تصدير الصورة «\(name)»."
         case .importFailed(let reason):

@@ -17,6 +17,11 @@ final class USBCameraClient: NSObject, @unchecked Sendable {
     private var readyContinuation: CheckedContinuation<Void, Error>?
     private var readyGate = ResumeGate()
     private var downloadProgress: Progress?
+    /// معلومات جهاز PTP إن قبل الجهاز أوامر PTP عبر USB (مرحلة 09).
+    private(set) var deviceInfo: PTPDeviceInfo?
+    private var ptpTransactionID: UInt32 = 0
+    /// ملفات جديدة ظهرت على الكاميرا (التقاط على الجسم أو عن بعد).
+    var onNewItems: (@Sendable ([CameraFileInfo]) -> Void)?
 
     override init() {
         super.init()
@@ -68,6 +73,7 @@ final class USBCameraClient: NSObject, @unchecked Sendable {
                 }
             }
         }
+        await probePTP(device: device)
         return info(for: device)
     }
 
@@ -76,6 +82,88 @@ final class USBCameraClient: NSObject, @unchecked Sendable {
             device.requestCloseSession()
         }
         connectedDevice = nil
+        deviceInfo = nil
+    }
+
+    /// هل يعلن الجهاز قبول أوامر PTP عبر ImageCaptureCore؟
+    var canAcceptPTPCommands: Bool {
+        guard let device = connectedDevice else { return false }
+        return device.capabilities.contains(
+            ICDeviceCapability.cameraDeviceCanAcceptPTPCommands.rawValue)
+    }
+
+    /// فحص PTP اختياري: GetDeviceInfo فقط إن أعلن الجهاز قبول
+    /// الأوامر. فشله لا يكسر الاتصال الأساسي (تصفح/نقل/بطارية).
+    private func probePTP(device: ICCameraDevice) async {
+        deviceInfo = nil
+        guard device.capabilities.contains(
+            ICDeviceCapability.cameraDeviceCanAcceptPTPCommands.rawValue)
+        else { return }
+        if let result = try? await transactRaw(
+            operationCode: PTPOperation.getDeviceInfo.rawValue),
+           result.response.isOK,
+           let info = try? PTPDeviceInfo.parse(result.data) {
+            deviceInfo = info
+        }
+    }
+
+    /// معاملة PTP واحدة عبر USB: حاوية أمر قياسية، وبيانات خارجة
+    /// اختيارية، والرد حاوية استجابة قياسية. جلسة ImageCaptureCore
+    /// مفتوحة أصلًا فلا نفتح جلسة PTP ثانية هنا.
+    func transactRaw(operationCode: UInt16, parameters: [UInt32] = [],
+                     dataOut: Data? = nil)
+        async throws -> (data: Data, response: PTPOperationResponse) {
+        guard let device = connectedDevice else {
+            throw CameraEngineError.notConnected
+        }
+        guard canAcceptPTPCommands else {
+            throw CameraEngineError.unsupportedByCamera(
+                "أوامر PTP عبر USB على هذا الجهاز")
+        }
+        ptpTransactionID &+= 1
+        if ptpTransactionID == 0 { ptpTransactionID = 1 }
+        let tid = ptpTransactionID
+        let command = PTPOperationRequest(
+            operationCode: operationCode, transactionID: tid,
+            parameters: parameters).usbCommandContainer()
+        let (responseData, data) = try await withCheckedThrowingContinuation {
+            (continuation: CheckedContinuation<(Data, Data), Error>) in
+            let gate = ResumeGate()
+            device.requestSendPTPCommand(command, outData: dataOut) {
+                response, data, error in
+                guard gate.claim() else { return }
+                if let error {
+                    continuation.resume(throwing: CameraEngineError.protocolError(
+                        "أمر PTP عبر USB: \(error.localizedDescription)"))
+                } else {
+                    continuation.resume(returning: (response, data))
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+                guard gate.claim() else { return }
+                continuation.resume(throwing: CameraEngineError.timedOut(
+                    "أمر PTP عبر USB"))
+            }
+        }
+        // حاوية الاستجابة: طول، نوع 3، كود رد، معرّف معاملة، معاملات
+        guard responseData.count >= 12 else {
+            throw CameraEngineError.protocolError(
+                "رد PTP عبر USB قصير غير متوقع")
+        }
+        var reader = PTPReader(data: responseData)
+        _ = try reader.u32()
+        _ = try reader.u16()
+        let rawCode = try reader.u16()
+        let responseTID = try reader.u32()
+        var responseParams: [UInt32] = []
+        while reader.remaining >= 4 {
+            responseParams.append(try reader.u32())
+        }
+        let response = PTPOperationResponse(
+            code: PTPResponseCode(rawValue: rawCode) ?? .generalError,
+            rawCode: rawCode, transactionID: responseTID,
+            parameters: responseParams)
+        return (data, response)
     }
 
     func listFiles() throws -> [CameraFileInfo] {
@@ -160,12 +248,19 @@ final class USBCameraClient: NSObject, @unchecked Sendable {
             caps.insert(.batteryLevel)
             battery = (0...100).contains(device.batteryLevel) ? device.batteryLevel : nil
         }
+        if let deviceInfo {
+            caps.formUnion(CameraControlCapabilities.derive(deviceInfo: deviceInfo))
+        }
         return ConnectedCameraInfo(
-            displayName: device.name ?? "كاميرا USB",
-            manufacturer: nil,
-            model: device.name,
+            displayName: deviceInfo?.model.isEmpty == false
+                ? deviceInfo!.model : (device.name ?? "كاميرا USB"),
+            manufacturer: deviceInfo?.manufacturer.isEmpty == false
+                ? deviceInfo!.manufacturer : nil,
+            model: deviceInfo?.model.isEmpty == false
+                ? deviceInfo!.model : device.name,
             serialNumber: nil, // serialNumberString غير متاحة في iOS
-            firmwareVersion: nil,
+            firmwareVersion: deviceInfo?.deviceVersion.isEmpty == false
+                ? deviceInfo!.deviceVersion : nil,
             transport: .usb, host: nil,
             capabilities: caps,
             batteryPercent: battery,
@@ -231,7 +326,21 @@ extension USBCameraClient: ICCameraDeviceDelegate {
 
     func device(_ device: ICDevice, didEncounterError error: Error?) {}
 
-    func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) {}
+    func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) {
+        // ملفات جديدة أثناء الاتصال: غالبًا التقاط على الجسم أو عن بعد.
+        // تُبلَّغ للمحرك ليدخلها جلسة المباراة إن اختار المستخدم ذلك.
+        let files = items.compactMap { item -> CameraFileInfo? in
+            guard let file = item as? ICCameraFile else { return nil }
+            let name = file.name ?? file.originalFilename ?? "ملف"
+            return CameraFileInfo(
+                id: "usbfile:\(name):\(file.fileSize)",
+                fileName: CameraInputValidation.safeFileName(name),
+                fileSize: Int64(file.fileSize),
+                format: (name as NSString).pathExtension.uppercased(),
+                captureDate: file.creationDate)
+        }.filter(\.isImage)
+        if !files.isEmpty { onNewItems?(files) }
+    }
 
     func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) {}
 

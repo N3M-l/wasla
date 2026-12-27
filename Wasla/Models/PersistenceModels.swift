@@ -12,6 +12,11 @@ final class SessionRecord {
     /// إشارة مرجعية أمنية لمجلد خارجي (SSD / قارئ ذاكرة) لإعادة فحصه لاحقًا.
     var externalFolderBookmark: Data?
     var externalFolderName: String?
+    /// بيانات المباراة (المرحلة 04) — اختيارية، تُحرَّر من الواجهة.
+    var teamA: String?
+    var teamB: String?
+    var tournament: String?
+    var matchDate: Date?
 
     init(id: UUID = UUID(), name: String, createdAt: Date = Date()) {
         self.id = id
@@ -49,6 +54,17 @@ final class PhotoRecord {
     var rating: Int
     /// حذف ناعم: غير فارغ يعني في سلة المحذوفات.
     var trashedAt: Date?
+    /// وقت الالتقاط من EXIF إن توفر (المرحلة 04) — الترتيب به.
+    var captureDate: Date?
+    /// مفتاح ربط زوج RAW+JPEG بنفس الاسم الأساسي.
+    var pairKey: String?
+    /// مصدر الصورة: ftp-receive / camera / import.
+    var sourceRaw: String?
+    /// تحليل فرز ذكي محفوظ JSON (المرحلة 07) — نتائج بثقة
+    /// ودرجة جودة وبصمة تشابه؛ لا حذف ولا رفض تلقائي منه أبدًا.
+    var smartJSON: Data?
+    /// آخر تصدير ناجح مؤكد (المرحلة 08) — أساس عدّاد المتبقي.
+    var exportedAt: Date?
 
     init(id: UUID = UUID(), sessionID: UUID, fileName: String, format: String,
          fileSize: Int64, iso: Int? = nil, importedAt: Date = Date(),
@@ -85,6 +101,19 @@ final class PhotoRecord {
     }
 
     var isTrashed: Bool { trashedAt != nil }
+
+    var smartAnalysis: SmartAnalysis? {
+        get {
+            smartJSON.flatMap {
+                try? JSONDecoder().decode(SmartAnalysis.self, from: $0)
+            }
+        }
+        set {
+            smartJSON = newValue.flatMap {
+                try? JSONEncoder().encode($0)
+            }
+        }
+    }
 }
 
 /// منطق نقي للجلسات والسلة — قابل للاختبار دون قاعدة بيانات.

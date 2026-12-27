@@ -64,7 +64,7 @@ final class CameraEngineTests: XCTestCase {
         let packet = request.packet()
         XCTAssertEqual(packet.type, .operationRequest)
         var reader = PTPReader(data: packet.payload)
-        XCTAssertEqual(try reader.u32(), 2) // مرحلة بيانات قادمة
+        XCTAssertEqual(try reader.u32(), 1) // 1 = لا بيانات أو بيانات داخلة (مواصفة PTP/IP)
         XCTAssertEqual(try reader.u16(), PTPOperation.getObject.rawValue)
         XCTAssertEqual(try reader.u32(), 9)
         XCTAssertEqual(try reader.u32(), 12345)

@@ -512,7 +512,6 @@ struct SavedCameraForm: View {
             }
             .onAppear(perform: loadExisting)
         }
-        .environment(\.layoutDirection, .rightToLeft)
     }
 
     private func loadExisting() {

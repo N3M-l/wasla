@@ -1,0 +1,93 @@
+# قائمة تحقق الأزرار والشاشات — المرحلة 10
+
+كل معرّف وصول في الكود، يُفحص بصريًا ووظيفيًا على المحاكي/الجهاز قبل الإطلاق.
+الفحص المحلي هنا: وجود المعرّف وهدفه؛ الضغط الفعلي على المحاكي سحابيًا وعلى الجهاز عند المستخدم.
+
+- [ ] `camera-add` — Wasla/Views/CameraView.swift
+- [ ] `camera-browse` — Wasla/Views/CameraView.swift
+- [ ] `camera-disconnect` — Wasla/Views/CameraView.swift
+- [ ] `camera-error` — Wasla/Views/CameraView.swift
+- [ ] `camera-form-host` — Wasla/Views/CameraView.swift
+- [ ] `camera-form-save` — Wasla/Views/CameraView.swift
+- [ ] `camera-rediscover` — Wasla/Views/CameraView.swift
+- [ ] `camera-status` — Wasla/Views/CameraView.swift
+- [ ] `camera-transfer` — Wasla/Views/CameraView.swift
+- [ ] `copy-groups-apply` — Wasla/Views/EditorPanels06.swift
+- [ ] `editor-auto` — Wasla/Views/EditorView.swift
+- [ ] `editor-auto-apply` — Wasla/Views/EditorView.swift
+- [ ] `editor-back` — Wasla/Views/EditorView.swift
+- [ ] `editor-before-after` — Wasla/Views/EditorView.swift
+- [ ] `editor-copy` — Wasla/Views/EditorView.swift
+- [ ] `editor-counter` — Wasla/Views/EditorView.swift
+- [ ] `editor-crop` — Wasla/Views/EditorPanels06.swift
+- [ ] `editor-crop-reset` — Wasla/Views/EditorPanels06.swift
+- [ ] `editor-curve` — Wasla/Views/EditorPanels06.swift
+- [ ] `editor-curve-reset` — Wasla/Views/EditorPanels06.swift
+- [ ] `editor-exif` — Wasla/Views/EditorView.swift
+- [ ] `editor-export` — Wasla/Views/EditorView.swift
+- [ ] `editor-filmstrip` — Wasla/Views/EditorView.swift
+- [ ] `editor-grading` — Wasla/Views/EditorPanels06.swift
+- [ ] `editor-histogram` — Wasla/Views/EditorView.swift
+- [ ] `editor-hsl` — Wasla/Views/EditorPanels06.swift
+- [ ] `editor-lens-correction` — Wasla/Views/EditorView.swift
+- [ ] `editor-mask-toggle` — Wasla/Views/EditorView.swift
+- [ ] `editor-noise-mode` — Wasla/Views/EditorView.swift
+- [ ] `editor-noise-suggested` — Wasla/Views/EditorView.swift
+- [ ] `editor-paste` — Wasla/Views/EditorView.swift
+- [ ] `editor-pixel-preview` — Wasla/Views/EditorView.swift
+- [ ] `editor-preset-import` — Wasla/Views/EditorView.swift
+- [ ] `editor-preset-save` — Wasla/Views/EditorView.swift
+- [ ] `editor-redo` — Wasla/Views/EditorView.swift
+- [ ] `editor-source-badge` — Wasla/Views/EditorView.swift
+- [ ] `editor-toggle-panels` — Wasla/Views/EditorView.swift
+- [ ] `editor-undo` — Wasla/Views/EditorView.swift
+- [ ] `export-run` — Wasla/Views/ExportSheetView.swift
+- [ ] `match-edit-export` — Wasla/Views/MatchView.swift
+- [ ] `match-export` — Wasla/Views/MatchView.swift
+- [ ] `match-export-resume` — Wasla/Views/MatchView.swift
+- [ ] `match-import` — Wasla/Views/MatchView.swift
+- [ ] `match-info-save` — Wasla/Views/ReceiveView.swift
+- [ ] `match-noise-iso` — Wasla/Views/MatchView.swift
+- [ ] `match-overflow` — Wasla/Views/MatchView.swift
+- [ ] `match-paste-edits` — Wasla/Views/MatchView.swift
+- [ ] `match-receive` — Wasla/Views/MatchView.swift
+- [ ] `match-receive-strip` — Wasla/Views/MatchView.swift
+- [ ] `match-select` — Wasla/Views/MatchView.swift
+- [ ] `match-select-all` — Wasla/Views/MatchView.swift
+- [ ] `match-session-menu` — Wasla/Views/MatchView.swift
+- [ ] `match-smart-sort` — Wasla/Views/MatchView.swift
+- [ ] `pixel-before-after` — Wasla/Views/EditorView.swift
+- [ ] `pixel-close` — Wasla/Views/EditorView.swift
+- [ ] `receive-error` — Wasla/Views/ReceiveView.swift
+- [ ] `receive-screen` — Wasla/Views/ReceiveView.swift
+- [ ] `receive-start` — Wasla/Views/ReceiveView.swift
+- [ ] `receive-status` — Wasla/Views/ReceiveView.swift
+- [ ] `receive-stop` — Wasla/Views/ReceiveView.swift
+- [ ] `settings-appearance` — Wasla/Views/SettingsView.swift
+- [ ] `settings-language` — Wasla/Views/SettingsView.swift
+- [ ] `settings-version` — Wasla/Views/SettingsView.swift
+- [ ] `shoot-autofocus` — Wasla/Views/ShootView.swift
+- [ ] `shoot-control-\(control.kind.rawValue)` — Wasla/Views/ShootView.swift
+- [ ] `shoot-liveview` — Wasla/Views/ShootView.swift
+- [ ] `shoot-preview` — Wasla/Views/ShootView.swift
+- [ ] `shoot-shutter` — Wasla/Views/ShootView.swift
+- [ ] `smart-analyze-all` — Wasla/Views/SmartSortView.swift
+- [ ] `smart-apply-auto` — Wasla/Views/SmartSortView.swift
+- [ ] `smart-select-best` — Wasla/Views/SmartSortView.swift
+
+## الشاشات
+- [ ] مباراة/مكتبة
+- [ ] محرر
+- [ ] تصوير
+- [ ] فوتوبوث (مؤجل تطويره، موجود)
+- [ ] كاميرا
+- [ ] استقبال فوري
+- [ ] فرز ذكي
+- [ ] تصدير
+- [ ] إعدادات (مظهر/لغة)
+
+## مصفوفة الفحص البصري
+- [ ] آيفون عمودي/أفقي × ليلي/نهاري × عربي/إنجليزي
+- [ ] آيباد عمودي/أفقي × ليلي/نهاري × عربي/إنجليزي
+- [ ] Split View وStage Manager على آيباد
+- [ ] مكتبة 100/500/1000 صورة تمريرًا وتحديدًا

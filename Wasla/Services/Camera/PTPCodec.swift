@@ -159,22 +159,62 @@ enum PTPIPHandshake {
     }
 }
 
+/// مرحلة بيانات PTP/IP كما في المواصفة: 1 = لا بيانات أو بيانات
+/// داخلة من الكاميرا، 2 = بيانات خارجة إلى الكاميرا، 3 = مجهولة.
+/// (المرحلة 09 صححت قيمة سابقة كانت ترسل 2 للبيانات الداخلة.)
+enum PTPDataPhase: UInt32, Sendable {
+    case noDataOrDataIn = 1
+    case dataOut = 2
+    case unknown = 3
+}
+
 /// طلب عملية PTP داخل حزمة OperationRequest:
-/// مرحلة بيانات UInt32 (1=لا بيانات، 2=بيانات قادمة من الكاميرا) +
-/// كود عملية UInt16 + معرّف معاملة UInt32 + معاملات UInt32.
+/// مرحلة بيانات UInt32 + كود عملية UInt16 + معرّف معاملة UInt32
+/// + معاملات UInt32. الكود خام حتى تشمل عمليات الماركات.
 struct PTPOperationRequest: Equatable, Sendable {
-    var operation: PTPOperation
+    var operationCode: UInt16
     var transactionID: UInt32
     var parameters: [UInt32] = []
-    var expectsData: Bool = false
+    var dataPhase: PTPDataPhase = .noDataOrDataIn
+
+    init(operation: PTPOperation, transactionID: UInt32,
+         parameters: [UInt32] = [], expectsData: Bool = false) {
+        self.operationCode = operation.rawValue
+        self.transactionID = transactionID
+        self.parameters = parameters
+        // البيانات الداخلة وعدمها قيمة واحدة في المواصفة
+        self.dataPhase = .noDataOrDataIn
+        _ = expectsData
+    }
+
+    init(operationCode: UInt16, transactionID: UInt32,
+         parameters: [UInt32] = [],
+         dataPhase: PTPDataPhase = .noDataOrDataIn) {
+        self.operationCode = operationCode
+        self.transactionID = transactionID
+        self.parameters = parameters
+        self.dataPhase = dataPhase
+    }
 
     func packet() -> PTPIPPacket {
         var payload = Data()
-        payload.appendLE(UInt32(expectsData ? 2 : 1))
-        payload.appendLE(operation.rawValue)
+        payload.appendLE(dataPhase.rawValue)
+        payload.appendLE(operationCode)
         payload.appendLE(transactionID)
         for parameter in parameters.prefix(5) { payload.appendLE(parameter) }
         return PTPIPPacket(type: .operationRequest, payload: payload)
+    }
+
+    /// حاوية أمر USB PTP القياسية لأوامر ImageCaptureCore:
+    /// طول كلي، نوع حاوية 1 (أمر)، كود، معرّف معاملة، معاملات.
+    func usbCommandContainer() -> Data {
+        var out = Data()
+        out.appendLE(UInt32(12 + min(parameters.count, 5) * 4))
+        out.appendLE(UInt16(1))
+        out.appendLE(operationCode)
+        out.appendLE(transactionID)
+        for parameter in parameters.prefix(5) { out.appendLE(parameter) }
+        return out
     }
 }
 

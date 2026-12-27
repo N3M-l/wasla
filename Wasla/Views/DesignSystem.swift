@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// نظام تصميم وَصلة — مرجع المحرر البصري الملزم (2026-12-27):
 /// أسود/رمادي داكن جدًا، ألواح ‎#1c1c1e‎ تقريبًا، أحمر مرجاني
@@ -6,17 +7,31 @@ import SwiftUI
 /// نص أبيض وقيم رمادية. خطوط صغيرة مهنية وأشرطة نحيفة بأيقونات
 /// بدل العناوين الضخمة، كما في مرجعَي الآيفون والآيباد.
 enum WaslaTheme {
-    /// خلفية الشاشات: أسود تقريبًا كما في المرجع.
-    static let background = Color(red: 0.035, green: 0.035, blue: 0.04)
-    /// الألواح والأشرطة: ‎#1c1c1e‎ تقريبًا.
-    static let panel = Color(red: 0.11, green: 0.11, blue: 0.118)
-    /// لوح مرتفع: حالة محددة أو عنصر فوق لوح (‎#2c2c2e‎ تقريبًا).
-    static let panelElevated = Color(red: 0.173, green: 0.173, blue: 0.18)
-    /// خطوط فاصلة رفيعة.
-    static let hairline = Color.white.opacity(0.14)
-    static let textPrimary = Color.white.opacity(0.94)
-    /// قيم المنزلقات والنصوص الثانوية: رمادي كما في المرجع.
-    static let textSecondary = Color.white.opacity(0.55)
+    /// لون ديناميكي ليلي/نهاري (المرحلة 10): الليلي هو مرجع
+    /// المحرر الأسود، والنهاري رمادي فاتح محايد لا ينافس الصور.
+    private static func dyn(dark: (Double, Double, Double),
+                            light: (Double, Double, Double)) -> Color {
+        Color(UIColor { trait in
+            let c = trait.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+        })
+    }
+    private static func dynAlpha(dark: (Double, Double),
+                                 light: (Double, Double)) -> Color {
+        Color(UIColor { trait in
+            let c = trait.userInterfaceStyle == .dark ? dark : light
+            return UIColor(white: c.0, alpha: c.1)
+        })
+    }
+    static let background = dyn(dark: (0.035, 0.035, 0.04),
+                                light: (0.94, 0.94, 0.95))
+    static let panel = dyn(dark: (0.11, 0.11, 0.118),
+                           light: (1.0, 1.0, 1.0))
+    static let panelElevated = dyn(dark: (0.173, 0.173, 0.18),
+                                   light: (0.90, 0.90, 0.91))
+    static let hairline = dynAlpha(dark: (1, 0.14), light: (0, 0.14))
+    static let textPrimary = dynAlpha(dark: (1, 0.94), light: (0, 0.90))
+    static let textSecondary = dynAlpha(dark: (1, 0.55), light: (0, 0.55))
     /// الأحمر المرجاني ‎#FF4D4D‎: تصدير وتمييز ومفعّل فقط، باقتصاد.
     static let accent = Color(red: 1.0, green: 0.302, blue: 0.302)
     /// تعبئة حمراء خفيفة لخلفية العنصر المفعّل.

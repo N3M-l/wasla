@@ -3,6 +3,7 @@ import SwiftData
 
 @main
 struct WaslaApp: App {
+    @StateObject private var settings = AppSettings()
     /// حاوية قاعدة البيانات المحلية. عند فشل فتحها نعرض شاشة استرداد
     /// صريحة ولا نسقط بصمت إلى قاعدة ذاكرة مؤقتة تضيّع جلسات المستخدم.
     private let containerResult: Result<ModelContainer, Error> = {
@@ -21,15 +22,17 @@ struct WaslaApp: App {
                 switch containerResult {
                 case .success(let container):
                     ContentView()
-                        .environment(\.layoutDirection, .rightToLeft)
+                        .environmentObject(settings)
+                        .environment(\.layoutDirection, settings.language.layoutDirection)
+                        .environment(\.locale, settings.language.locale)
                         .modelContainer(container)
                 case .failure(let error):
                     DatabaseRecoveryView(error: error)
-                        .environment(\.layoutDirection, .rightToLeft)
+                        .environment(\.layoutDirection, settings.language.layoutDirection)
                 }
             }
-            // مظهر أسود بأحمر مرجاني (مرجع المحرر 2026-12-27) على التطبيق كله
-            .preferredColorScheme(.dark)
+            // مظهر ليلي/نهاري/نظام من الإعدادات (المرحلة 10)
+            .preferredColorScheme(settings.appearance.colorScheme)
             .tint(WaslaTheme.accent)
         }
     }

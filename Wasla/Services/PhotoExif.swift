@@ -10,10 +10,32 @@ struct PhotoExif: Equatable, Sendable {
     var focalLengthMM: Double?
     var aperture: Double?
     var exposureSeconds: Double?
+    // المرحلة 05: هوية الالتقاط كما في الملف فعلًا
+    var cameraModel: String?
+    var lensModel: String?
+    var captureDate: Date?
+    var pixelWidth: Int?
+    var pixelHeight: Int?
 
     var isEmpty: Bool {
         iso == nil && focalLengthMM == nil
             && aperture == nil && exposureSeconds == nil
+            && cameraModel == nil && lensModel == nil
+            && captureDate == nil
+    }
+
+    /// سطر تفاصيل ثانٍ (كاميرا/عدسة/وقت) — الموجود فقط.
+    var detailParts: [String] {
+        var parts: [String] = []
+        if let cameraModel { parts.append(cameraModel) }
+        if let lensModel { parts.append(lensModel) }
+        if let captureDate {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd HH:mm"
+            parts.append(formatter.string(from: captureDate))
+        }
+        return parts
     }
 
     /// أجزاء الشريط بترتيب المرجع: ISO، بعد بؤري، فتحة، غالق.
@@ -61,7 +83,8 @@ struct PhotoExif: Equatable, Sendable {
             exif.merge(properties(of: source))
         }
         if exif.isEmpty || exif.iso == nil || exif.focalLengthMM == nil
-            || exif.aperture == nil || exif.exposureSeconds == nil {
+            || exif.aperture == nil || exif.exposureSeconds == nil
+            || exif.lensModel == nil || exif.cameraModel == nil {
             if let originalURL,
                let source = CGImageSourceCreateWithURL(originalURL as CFURL, nil) {
                 exif.merge(properties(of: source))
@@ -106,5 +129,60 @@ struct PhotoExif: Equatable, Sendable {
                 as? NSNumber)?.doubleValue
             if let exposure, exposure > 0 { exposureSeconds = exposure }
         }
+        let tiffDict = properties[kCGImagePropertyTIFFDictionary as String]
+            as? [String: Any] ?? [:]
+        if cameraModel == nil {
+            let model = (tiffDict[kCGImagePropertyTIFFModel as String]
+                as? String)?.trimmingCharacters(in: .whitespaces)
+            if let model, !model.isEmpty { cameraModel = model }
+        }
+        if lensModel == nil {
+            let lens = (exifDict[kCGImagePropertyExifLensModel as String]
+                as? String)?.trimmingCharacters(in: .whitespaces)
+            if let lens, !lens.isEmpty { lensModel = lens }
+        }
+        if captureDate == nil,
+           let text = exifDict[kCGImagePropertyExifDateTimeOriginal as String]
+               as? String {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
+            captureDate = formatter.date(from: text)
+        }
+        if pixelWidth == nil {
+            let width = (properties[kCGImagePropertyPixelWidth as String]
+                as? NSNumber)?.intValue
+            if let width, width > 0 { pixelWidth = width }
+        }
+        if pixelHeight == nil {
+            let height = (properties[kCGImagePropertyPixelHeight as String]
+                as? NSNumber)?.intValue
+            if let height, height > 0 { pixelHeight = height }
+        }
+    }
+
+    /// خصائص EXIF/TIFF لحفظها في الملف المصدّر (كاميرا/عدسة/
+    /// إعدادات الالتقاط) دون GPS — موقع التصوير لا يغادر الجهاز
+    /// في ملف مشاركة افتراضيًا. الاتجاه يُصفّر لأن البكسلات
+    /// المصدّرة موجهة أصلًا.
+    nonisolated static func exportProperties(
+        fromOriginalAt url: URL?) -> [String: Any]? {
+        guard let url,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetCount(source) > 0,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil)
+                as? [String: Any]
+        else { return nil }
+        var result: [String: Any] = [:]
+        if let exif = props[kCGImagePropertyExifDictionary as String] {
+            result[kCGImagePropertyExifDictionary as String] = exif
+        }
+        if var tiff = props[kCGImagePropertyTIFFDictionary as String]
+            as? [String: Any] {
+            tiff[kCGImagePropertyTIFFOrientation as String] = 1
+            result[kCGImagePropertyTIFFDictionary as String] = tiff
+        }
+        result[kCGImagePropertyOrientation as String] = 1
+        return result.isEmpty ? nil : result
     }
 }

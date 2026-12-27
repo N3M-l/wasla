@@ -17,6 +17,9 @@ enum SessionImporter {
         var previewHeight: Double
         var hasPreview: Bool
         var thumbnail: Data?
+        /// ISO من EXIF الملف نفسه عند الاستيراد (المرحلة 05) —
+        /// أساس اقتراح النويز الجماعي؛ nil إن غاب من الملف.
+        var iso: Int?
     }
 
     enum Outcome: Sendable {
@@ -57,9 +60,12 @@ enum SessionImporter {
                 if let extracted = EmbeddedPreviewExtractor.extract(from: data) {
                     preview = extracted.data
                     previewSize = extracted.size
-                } else if let ui = UIImage(data: data) {
-                    preview = data
-                    previewSize = ui.size
+                } else if let generated = RawEngine.generatedPreview(
+                    url: destination) {
+                    // لا معاينة مدمجة: معاينة مولدة من RAW نفسه
+                    // مصغرة للعرض، والتصدير يبقى من الأصل كاملًا.
+                    preview = generated.data
+                    previewSize = generated.size
                 }
             } else if let ui = UIImage(data: data) {
                 preview = data
@@ -78,12 +84,15 @@ enum SessionImporter {
                 }
             }
             let size = Int64(fingerprint.split(separator: ":").first.flatMap { Int64($0) } ?? 0)
+            let iso = PhotoExif.read(previewData: preview,
+                                     originalURL: destination,
+                                     fallbackISO: nil)?.iso
             return .imported(ImportedFile(
                 id: photoID, fileName: url.lastPathComponent, format: ext,
                 fileSize: size, fingerprint: fingerprint,
                 relativePath: StorageLayout.relativePath(sessionID: sessionID, storedFileName: storedName),
                 previewWidth: Double(previewSize.width), previewHeight: Double(previewSize.height),
-                hasPreview: preview != nil, thumbnail: thumbnail))
+                hasPreview: preview != nil, thumbnail: thumbnail, iso: iso))
         } catch {
             return .failed
         }

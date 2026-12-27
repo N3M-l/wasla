@@ -1,0 +1,98 @@
+import Foundation
+import SwiftData
+import UIKit
+
+/// بذرة اختبار واجهة فقط: تعمل حصرًا عند وسيط الإقلاع
+/// ‎-wasla.seedDemo‎ (اختبارات UI والفحص البصري)، فتُنشئ جلسة
+/// «اختبار-واجهة» بصور JPEG مولّدة عبر مسار الاستيراد الحقيقي
+/// نفسه، حتى تُفحص المكتبة والمحرر والتصدير بصور فعلية لا شاشة
+/// فارغة. في الاستخدام العادي لا تُستدعى ولا تظهر أي بيانات وهمية.
+enum UITestSeed {
+    static let sessionName = "اختبار-واجهة"
+
+    static var isRequested: Bool {
+        ProcessInfo.processInfo.arguments.contains("-wasla.seedDemo")
+    }
+
+    @MainActor
+    static func seedIfRequested(modelContext: ModelContext,
+                                sessions: [SessionRecord]) -> UUID? {
+        guard isRequested else { return nil }
+        if let existing = sessions.first(where: { $0.name == sessionName }) {
+            return existing.id
+        }
+        let session = SessionRecord(name: sessionName)
+        modelContext.insert(session)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("WaslaSeed", isDirectory: true)
+        try? FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true)
+        var fingerprints: Set<String> = []
+        let isos = [250, 800, 1600, 3200, 6400]
+        for index in 0..<24 {
+            guard let data = syntheticJPEG(index: index) else { continue }
+            let url = directory.appendingPathComponent(
+                String(format: "SEED%04d.jpg", index + 1))
+            guard (try? data.write(to: url, options: [.atomic])) != nil
+            else { continue }
+            let outcome = SessionImporter.importOne(
+                url: url, sessionID: session.id,
+                existing: fingerprints, allowDuplicates: false)
+            if case .imported(let file) = outcome {
+                fingerprints.insert(file.fingerprint)
+                let record = PhotoRecord(
+                    id: file.id, sessionID: session.id,
+                    fileName: file.fileName, format: file.format,
+                    fileSize: file.fileSize,
+                    iso: isos[index % isos.count],
+                    importedAt: Date().addingTimeInterval(
+                        Double(index) * 2),
+                    fingerprint: file.fingerprint,
+                    relativePath: file.relativePath,
+                    previewWidth: file.previewWidth,
+                    previewHeight: file.previewHeight,
+                    hasPreview: file.hasPreview,
+                    editJSON: (try? JSONEncoder().encode(
+                        EditSettings())) ?? Data())
+                record.captureDate = record.importedAt
+                record.sourceRaw = "import"
+                modelContext.insert(record)
+            }
+        }
+        do {
+            try modelContext.save()
+            return session.id
+        } catch {
+            DiagnosticLog.shared.logError(
+                .session, source: "بذرة اختبار",
+                message: "تعذّر حفظ جلسة اختبار الواجهة.", error: error)
+            return nil
+        }
+    }
+
+    /// صورة ملعب تجريدية مولّدة: عشب وخطوط وكرة، بألوان تتغير
+    /// مع الفهرس حتى تتميز المصغرات في الشبكة واللقطات.
+    private static func syntheticJPEG(index: Int) -> Data? {
+        let size = CGSize(width: 1200, height: 800)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let hue = CGFloat(index % 8) / 8
+        let image = renderer.image { context in
+            let cg = context.cgContext
+            UIColor(hue: 0.33, saturation: 0.55,
+                    brightness: 0.35 + hue * 0.25, alpha: 1).setFill()
+            cg.fill(CGRect(origin: .zero, size: size))
+            UIColor(white: 1, alpha: 0.85).setStroke()
+            cg.setLineWidth(6)
+            cg.strokeEllipse(in: CGRect(x: 450, y: 250,
+                                        width: 300, height: 300))
+            cg.stroke(CGRect(x: 60, y: 60, width: 1080, height: 680))
+            UIColor(hue: hue, saturation: 0.8,
+                    brightness: 0.9, alpha: 1).setFill()
+            let ballX = 150 + CGFloat((index * 137) % 900)
+            cg.fillEllipse(in: CGRect(x: ballX, y: 520,
+                                      width: 90, height: 90))
+            cg.fill(CGRect(x: 520, y: 300, width: 70, height: 220))
+        }
+        return image.jpegData(compressionQuality: 0.9)
+    }
+}

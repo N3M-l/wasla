@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// عنصر شريط مصغرات المحرر: صورة من جلسة المباراة الحالية.
 struct EditorFilmstripItem: Identifiable, Equatable {
@@ -101,6 +102,21 @@ struct EditorView: View {
     @State private var shareURLs: [URL] = []
     @State private var showShare = false
     @State private var errorMessage: String?
+    /// نتيجة فحص فكّ RAW لهذا الملف بعينه (nil = لم يُفحص بعد)
+    @State private var rawDecodable: Bool?
+    @State private var showPixelPreview = false
+    // المرحلة 06
+    @State private var userPresets: [UserPreset] = []
+    @State private var showSavePreset = false
+    @State private var newPresetName = ""
+    @State private var showPresetImporter = false
+    @State private var presetShareURL: URL?
+    @State private var showCopyGroups = false
+    @State private var panelsHidden = false
+    // المرحلة 07 — قناع لاعب ومراجعة أوتو
+    @State private var maskPersonDetected: Bool?
+    @State private var pendingAuto: SmartAnalysis?
+    @State private var showAutoReview = false
 
     init(photo: Binding<PhotoItem>,
          filmstrip: [EditorFilmstripItem] = [],
@@ -116,33 +132,59 @@ struct EditorView: View {
     /// الأدوات المنفذة فعليًا فقط — لا قص/أقنعة/إزالة/سجل بعد.
     private enum Tool: String, CaseIterable, Identifiable {
         case edit = "تعديل"
+        case crop = "قص"
+        case masks = "أقنعة"
         case filters = "فلاتر"
         case rating = "تقييم"
         var id: String { rawValue }
         var icon: String {
             switch self {
             case .edit: return "slider.horizontal.3"
+            case .crop: return "crop"
+            case .masks: return "circle.dotted"
             case .filters: return "square.stack.3d.up"
             case .rating: return "star"
             }
         }
     }
 
-    /// أقسام التعديل الأربعة كما في المرجع — لا بصريات بعد.
+    /// أقسام التعديل كما في المرجع زائد «إزالة النويز» (مرحلة 05)
+    /// — لا بصريات بعد.
     private enum Section: String, CaseIterable, Identifiable {
         case light = "الإضاءة"
         case color = "اللون"
+        case curve = "المنحنى"
         case effects = "التأثيرات"
         case detail = "التفاصيل"
+        case noise = "إزالة النويز"
+        case optics = "البصريات"
         var id: String { rawValue }
         var icon: String {
             switch self {
             case .light: return "sun.max"
             case .color: return "circle.hexagongrid"
+            case .curve: return "chart.xyaxis.line"
             case .effects: return "sparkle"
             case .detail: return "triangle"
+            case .noise: return "waveform.path.ecg"
+            case .optics: return "camera.aperture"
             }
         }
+    }
+
+    /// وسم مصدر العرض/التصدير بصدق: العرض معاينة سريعة،
+    /// والتصدير من RAW الأصلي إن فكّه النظام فعلًا.
+    private var sourceBadgeText: String {
+        if RawFormat.isRaw(extension: photo.format) {
+            if rawDecodable == true {
+                return "معاينة سريعة — التصدير من RAW الأصلي كامل الدقة"
+            }
+            if rawDecodable == false {
+                return "معاينة JPEG مدمجة فقط — النظام لا يفك هذا RAW"
+            }
+            return "جارٍ فحص فكّ RAW…"
+        }
+        return "الملف الأصلي \(photo.format.uppercased()) كامل الدقة"
     }
 
     private var currentIndex: Int? {
@@ -151,6 +193,12 @@ struct EditorView: View {
 
     private var currentSnapshot: EditSnapshot {
         EditSnapshot(edit: photo.edit, presetName: photo.appliedPresetName)
+    }
+
+    private var imageAspect: Double {
+        let size = photo.previewSize
+        guard size.width > 0, size.height > 0 else { return 1.5 }
+        return Double(size.width / size.height)
     }
 
     var body: some View {
@@ -164,6 +212,13 @@ struct EditorView: View {
             }
         }
         .waslaScreen()
+        .onChange(of: errorMessage) { _, newValue in
+            if let newValue {
+                DiagnosticLog.shared.log(
+                    .app, level: .error, source: "محرر",
+                    message: newValue)
+            }
+        }
         .onAppear { loadCurrentPhoto() }
         .onChange(of: photo.edit) { rerender() }
         .onDisappear {
@@ -171,6 +226,39 @@ struct EditorView: View {
             autoTask?.cancel()
         }
         .sheet(isPresented: $showShare) { ShareSheet(items: shareURLs) }
+        .alert("حفظ بريست", isPresented: $showSavePreset) {
+            TextField("اسم البريست", text: $newPresetName)
+            Button("حفظ") { saveUserPreset() }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("يُحفظ تعديل هذه الصورة الحالي بريستًا خاصًا بك")
+        }
+        .fileImporter(isPresented: $showPresetImporter,
+                      allowedContentTypes: [.data],
+                      allowsMultipleSelection: false) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                importPresetFile(url)
+            }
+        }
+        .sheet(isPresented: $showCopyGroups) {
+            CopyGroupsSheet { groups in
+                if let copied = copiedSnapshot {
+                    performChange {
+                        photo.edit = EditClipboard.applying(
+                            groups: groups, from: copied.edit,
+                            to: photo.edit)
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showAutoReview) {
+            if let pending = pendingAuto {
+                autoReviewSheet(pending)
+            }
+        }
+        .sheet(isPresented: $showPixelPreview) {
+            PixelPreviewView(photo: photo, rawDecodable: rawDecodable)
+        }
         .alert("حدث خطأ", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
@@ -193,7 +281,7 @@ struct EditorView: View {
                 WaslaHairline()
             }
             compactPanel
-                .frame(height: tool == .edit ? 196 : 216)
+                .frame(height: tool == .edit ? 232 : 252)
             WaslaHairline()
             filmstripBar(thumbSize: 52)
             WaslaHairline()
@@ -206,10 +294,12 @@ struct EditorView: View {
     private var regularBody: some View {
         HStack(spacing: 0) {
             toolRail
-            verticalHairline
-            sidePanel
-                .frame(width: 340)
-            verticalHairline
+            if !panelsHidden {
+                verticalHairline
+                sidePanel
+                    .frame(width: 340)
+                verticalHairline
+            }
             imageColumn
         }
     }
@@ -377,7 +467,8 @@ struct EditorView: View {
                 .accessibilityLabel("جارٍ التصدير")
         } else {
             WaslaPrimaryButton(title: "تصدير", icon: "square.and.arrow.up",
-                               isDisabled: photo.previewData == nil) {
+                               isDisabled: photo.previewData == nil
+                                   && photo.originalURL == nil) {
                 exportCurrent()
             }
             .accessibilityIdentifier("editor-export")
@@ -416,7 +507,63 @@ struct EditorView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(isCompact ? 0 : 14)
+            .overlay {
+                PencilInteractionView(
+                    onDoubleTap: { showOriginal.toggle() },
+                    onSqueeze: { panelsHidden.toggle() })
+            }
+            .hoverEffect(.highlight)
 
+            VStack {
+                HStack {
+                    Text(sourceBadgeText)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.black.opacity(0.55), in: Capsule())
+                    Spacer(minLength: 4)
+                }
+                .padding(10)
+                Spacer(minLength: 4)
+            }
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("editor-source-badge")
+            .accessibilityLabel(sourceBadgeText)
+            if tool == .crop {
+                // شبكة أثلاث وإطار القص الحالي فوق الصورة
+                GeometryReader { geometry in
+                    let size = geometry.size
+                    let crop = photo.edit.crop
+                    ZStack {
+                        Path { path in
+                            for step in 1...2 {
+                                let x = size.width * CGFloat(step) / 3
+                                let y = size.height * CGFloat(step) / 3
+                                path.move(to: CGPoint(x: x, y: 0))
+                                path.addLine(to: CGPoint(x: x, y: size.height))
+                                path.move(to: CGPoint(x: 0, y: y))
+                                path.addLine(to: CGPoint(x: size.width, y: y))
+                            }
+                        }
+                        .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                        Rectangle()
+                            .strokeBorder(WaslaTheme.accent, lineWidth: 2)
+                            .frame(width: size.width * CGFloat(crop.width),
+                                   height: size.height * CGFloat(crop.height))
+                            .position(
+                                x: size.width
+                                    * CGFloat(crop.x + crop.width / 2),
+                                y: size.height
+                                    * CGFloat(crop.y + crop.height / 2))
+                    }
+                    .environment(\.layoutDirection, .leftToRight)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
             if displayOriginal {
                 Text("قبل")
                     .font(.caption.weight(.semibold))
@@ -442,6 +589,22 @@ struct EditorView: View {
             LongPressGesture(minimumDuration: 0.25)
                 .onChanged { _ in pressOriginal = true }
                 .onEnded { _ in pressOriginal = false }
+        )
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 70)
+                .onEnded { value in
+                    // تنقل بالسحب بين صور الجلسة (آيفون وآيباد):
+                    // سحب لليسار التالية في ترتيب الشريط
+                    guard abs(value.translation.width) > 70,
+                          abs(value.translation.height) < 60,
+                          let index = currentIndex else { return }
+                    let next = value.translation.width < 0
+                        ? index + 1 : index - 1
+                    guard filmstripItems.indices.contains(next) else {
+                        return
+                    }
+                    switchPhoto(to: filmstripItems[next])
+                }
         )
         .accessibilityHint("اضغط مطولًا لعرض الصورة قبل التعديل")
     }
@@ -547,6 +710,8 @@ struct EditorView: View {
     private var bottomToolBar: some View {
         HStack(spacing: 0) {
             toolBarButton(.edit)
+            toolBarButton(.crop)
+            toolBarButton(.masks)
             toolBarButton(.filters)
             actionBarButton(icon: "doc.on.doc", title: "نسخ",
                             isDisabled: false) {
@@ -611,12 +776,33 @@ struct EditorView: View {
     private var toolRail: some View {
         VStack(spacing: 6) {
             railButton(.edit)
+            railButton(.crop)
+            railButton(.masks)
             railButton(.filters)
             railActionButton(icon: "doc.on.doc", title: "نسخ") {
                 copyEdits()
             }
             railButton(.rating)
             Spacer(minLength: 4)
+            Button {
+                panelsHidden.toggle()
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: panelsHidden
+                          ? "sidebar.right" : "rectangle.expand.vertical")
+                        .font(.system(size: 19, weight: .regular))
+                    Text(panelsHidden ? "إظهار" : "معاينة")
+                        .font(.caption2)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(WaslaTheme.textSecondary)
+                .frame(maxWidth: .infinity, minHeight: 58)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("editor-toggle-panels")
+            .accessibilityLabel(panelsHidden ? "إظهار اللوحات"
+                                             : "إخفاء اللوحات لمعاينة كاملة")
         }
         .padding(.vertical, 10)
         .padding(.horizontal, 6)
@@ -757,6 +943,13 @@ struct EditorView: View {
         switch tool {
         case .edit:
             sectionSliders(section)
+        case .crop:
+            CropPanel(crop: $photo.edit.crop,
+                      straighten: $photo.edit.straighten,
+                      imageAspect: imageAspect,
+                      onEditingChanged: sliderEditingChanged)
+        case .masks:
+            maskPanel
         case .filters:
             presetPanel
         case .rating:
@@ -782,8 +975,8 @@ struct EditorView: View {
         } label: {
             VStack(spacing: 5) {
                 Text(item.rawValue)
-                    .font(.subheadline.weight(isSelected ? .semibold
-                                                         : .regular))
+                    .font(.footnote.weight(isSelected ? .semibold
+                                                      : .regular))
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 Rectangle()
@@ -855,6 +1048,9 @@ struct EditorView: View {
                 sliderRow("الظلال", \.shadows, -100...100, format: .signed)
                 sliderRow("الأبيض", \.whites, -100...100, format: .signed)
                 sliderRow("الأسود", \.blacks, -100...100, format: .signed)
+            case .curve:
+                CurveEditorView(points: $photo.edit.curvePoints,
+                                onEditingChanged: sliderEditingChanged)
             case .color:
                 Text("توازن الأبيض")
                     .font(.subheadline.weight(.semibold))
@@ -866,16 +1062,45 @@ struct EditorView: View {
                           gradient: [.green, .white, .purple])
                 sliderRow("الحيوية", \.vibrance, -100...100, format: .signed)
                 sliderRow("التشبع", \.saturation, -100...100, format: .signed)
+                HSLPanel(hsl: $photo.edit.hsl,
+                         onEditingChanged: sliderEditingChanged)
+                GradingPanel(grading: $photo.edit.grading,
+                             onEditingChanged: sliderEditingChanged)
             case .effects:
+                sliderRow("الملمس", \.texture, -100...100, format: .signed)
                 sliderRow("الوضوح", \.clarity, -100...100, format: .signed)
                 sliderRow("إزالة الضباب", \.dehaze, -100...100,
                           format: .signed)
-                sliderRow("تسوية الأفق", \.straighten, -15...15,
-                          format: .degrees)
+                sliderRow("تظليل الحواف", \.vignette, -100...100,
+                          format: .signed)
+            case .optics:
+                opticsPanel
             case .detail:
                 sliderRow("الحدة", \.sharpness, 0...100, format: .plain)
-                sliderRow("تقليل النويز", \.noiseReduction, 0...100,
+                sliderRow("حفظ التفاصيل", \.noiseDetail, 0...100,
+                          format: .plain, resetValue: 50)
+                pixelPreviewButton
+            case .noise:
+                noiseModeRow
+                suggestedNoiseRow
+                sliderRow("ضوضاء الإضاءة", \.noiseReduction, 0...100,
                           format: .plain)
+                sliderRow("ضوضاء اللون", \.colorNoiseReduction, 0...100,
+                          format: .plain)
+                sliderRow("حفظ التفاصيل", \.noiseDetail, 0...100,
+                          format: .plain, resetValue: 50)
+                pixelPreviewButton
+                Text(sourceBadgeText)
+                    .font(.caption2)
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .lineLimit(2)
+                if let exif, !exif.detailParts.isEmpty {
+                    Text(exif.detailParts.joined(separator: " • "))
+                        .font(.caption2)
+                        .foregroundStyle(WaslaTheme.textSecondary)
+                        .lineLimit(2)
+                        .environment(\.layoutDirection, .leftToRight)
+                }
             }
         }
     }
@@ -912,7 +1137,8 @@ struct EditorView: View {
                            _ keyPath: WritableKeyPath<EditSettings, Double>,
                            _ range: ClosedRange<Double>,
                            format: ValueFormat,
-                           gradient: [Color]? = nil) -> some View {
+                           gradient: [Color]? = nil,
+                           resetValue: Double = 0) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text(title)
@@ -928,9 +1154,9 @@ struct EditorView: View {
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
-                performChange { photo.edit[keyPath: keyPath] = 0 }
+                performChange { photo.edit[keyPath: keyPath] = resetValue }
             }
-            .accessibilityHint("اضغط مرتين على الاسم لإرجاع القيمة إلى صفر")
+            .accessibilityHint("اضغط مرتين على الاسم لإعادة ضبط القيمة")
             EditorSlider(
                 value: Binding(
                     get: { photo.edit[keyPath: keyPath] },
@@ -955,7 +1181,138 @@ struct EditorView: View {
         }
     }
 
+    // MARK: - إزالة النويز (المرحلة 05)
+
+    /// وضع سريع/جودة — اختيار حقيقي يغيّر طبقات المعالجة.
+    private var noiseModeRow: some View {
+        HStack(spacing: 8) {
+            Text("الوضع")
+                .font(.subheadline)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            ForEach(NoiseMode.allCases, id: \.self) { mode in
+                let isSelected = photo.edit.noiseMode == mode
+                Button {
+                    performChange { photo.edit.noiseMode = mode }
+                } label: {
+                    Text(mode.rawValue)
+                        .font(.subheadline.weight(isSelected ? .semibold
+                                                             : .regular))
+                        .lineLimit(1)
+                        .frame(minWidth: 64, minHeight: 44)
+                        .background(isSelected ? WaslaTheme.accent
+                                               : WaslaTheme.background,
+                                    in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(isSelected ? .white
+                                            : WaslaTheme.textSecondary)
+                .accessibilityLabel("وضع إزالة النويز: \(mode.rawValue)")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .accessibilityIdentifier("editor-noise-mode")
+    }
+
+    /// قوة مقترحة من ISO هذه الصورة — زر يطبقها ويدخل التراجع،
+    /// وISO مجهول يعني نصًا صريحًا وزرًا معطّلًا لا تخمين.
+    private var suggestedNoiseRow: some View {
+        let suggestion = NoiseCurve.suggested(iso: photo.iso ?? exif?.iso)
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("المقترح من ISO")
+                    .font(.subheadline)
+                    .lineLimit(1)
+                Text(suggestionText(suggestion))
+                    .font(.caption2)
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button {
+                guard let suggestion else { return }
+                performChange {
+                    photo.edit = NoiseCurve.applying(suggestion,
+                                                     to: photo.edit)
+                }
+            } label: {
+                Text("تطبيق")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .frame(minWidth: 64, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(WaslaTheme.accent)
+            .opacity(suggestion == nil ? 0.35 : 1)
+            .disabled(suggestion == nil)
+            .accessibilityIdentifier("editor-noise-suggested")
+            .accessibilityLabel("تطبيق قوة النويز المقترحة من ISO")
+        }
+    }
+
+    private func suggestionText(_ suggestion: NoiseCurve.Suggestion?) -> String {
+        guard let suggestion, let iso = photo.iso ?? exif?.iso else {
+            return "ISO غير معروف في هذا الملف"
+        }
+        return "ISO \(iso) — إضاءة \(Int(suggestion.luminance.rounded()))"
+            + "، لون \(Int(suggestion.color.rounded()))"
+    }
+
+    /// معاينة قصّة بكسلات أصلية 100% لفحص النويز فعليًا.
+    private var pixelPreviewButton: some View {
+        Button {
+            showPixelPreview = true
+        } label: {
+            Label("معاينة 100%", systemImage: "magnifyingglass")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(WaslaTheme.accent)
+        .disabled(photo.previewData == nil && photo.originalURL == nil)
+        .accessibilityIdentifier("editor-pixel-preview")
+        .accessibilityLabel("معاينة قصّة بكسلات أصلية عند 100 بالمئة")
+    }
+
     // MARK: - الفلاتر والتقييم
+
+    /// تصحيح بصري: يعمل عند فك RAW إن عرض النظام مفاتيحه،
+    /// ويُصرّح بذلك بدل ادعاء أثر على JPEG.
+    private var opticsPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle(isOn: Binding(
+                get: { photo.edit.lensCorrection },
+                set: { value in
+                    performChange { photo.edit.lensCorrection = value }
+                })) {
+                Text("تصحيح العدسة")
+                    .font(.subheadline)
+                    .lineLimit(1)
+            }
+            .tint(WaslaTheme.accent)
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("editor-lens-correction")
+            sliderRow("الانحراف اللوني", \.chromaticAberration,
+                      0...100, format: .plain)
+            Text(opticsNote)
+                .font(.caption2)
+                .foregroundStyle(WaslaTheme.textSecondary)
+                .lineLimit(3)
+        }
+    }
+
+    private var opticsNote: String {
+        if RawFormat.isRaw(extension: photo.format) {
+            return rawDecodable == true
+                ? "يطبق أثناء فك RAW الأصلي إن عرض النظام مفاتيح التصحيح لهذا الملف، ويظهر أثره في التصدير ومعاينة 100% لا في المعاينة السريعة."
+                : "النظام لا يفك هذا RAW، فالتصحيح البصري بلا أثر على المعاينة المدمجة."
+        }
+        return "التصحيح البصري لملفات RAW عند فكها؛ هذا الملف ليس RAW فلا أثر له هنا."
+    }
 
     private var presetPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -966,6 +1323,7 @@ struct EditorView: View {
                     presetButton(preset)
                 }
             }
+            userPresetSection
             Button(role: .destructive) {
                 performChange {
                     photo.edit = EditSettings()
@@ -1168,12 +1526,179 @@ struct EditorView: View {
     /// نسخ إعدادات الصورة الحالية إلى حافظة داخلية داخل الجلسة.
     private func copyEdits() {
         copiedSnapshot = currentSnapshot
+        EditClipboard.store(photo.edit)
     }
 
     /// لصق الإعدادات المنسوخة على الصورة الحالية — يدخل التراجع.
+    /// لصق انتقائي: اختيار مجموعات الإعدادات قبل التطبيق.
     private func pasteEdits() {
-        guard let copiedSnapshot else { return }
-        performChange { applySnapshot(copiedSnapshot) }
+        guard copiedSnapshot != nil else { return }
+        showCopyGroups = true
+    }
+
+    // MARK: - بريستات المستخدم وXMP (المرحلة 06)
+
+    @ViewBuilder
+    private var userPresetSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("بريستاتي")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button {
+                    newPresetName = ""
+                    showSavePreset = true
+                } label: {
+                    Label("حفظ الحالي", systemImage: "plus")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(WaslaTheme.accent)
+                .accessibilityIdentifier("editor-preset-save")
+                Button {
+                    showPresetImporter = true
+                } label: {
+                    Label("استيراد", systemImage: "square.and.arrow.down")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(WaslaTheme.accent)
+                .accessibilityIdentifier("editor-preset-import")
+                .accessibilityLabel("استيراد بريست أو XMP")
+            }
+            if userPresets.isEmpty {
+                Text("لا بريستات خاصة بعد — احفظ تعديلك الحالي أو استورد XMP من Lightroom")
+                    .font(.caption2)
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .lineLimit(2)
+            } else {
+                ForEach(userPresets) { preset in
+                    userPresetRow(preset)
+                }
+            }
+        }
+        .onAppear { userPresets = PresetStore.load() }
+    }
+
+    private func userPresetRow(_ preset: UserPreset) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                performChange {
+                    photo.edit = preset.edit
+                    photo.appliedPresetName = preset.name
+                }
+            } label: {
+                Text(preset.name)
+                    .font(.subheadline)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 44,
+                           alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(photo.appliedPresetName == preset.name
+                             ? WaslaTheme.accent : WaslaTheme.textPrimary)
+            Button {
+                exportUserPreset(preset)
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(WaslaTheme.textSecondary)
+            .accessibilityLabel("تصدير بريست \(preset.name)")
+            Button(role: .destructive) {
+                deleteUserPreset(preset)
+            } label: {
+                Image(systemName: "trash")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(WaslaTheme.danger)
+            .accessibilityLabel("حذف بريست \(preset.name)")
+        }
+        .background(WaslaTheme.background,
+                    in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 6)
+    }
+
+    private func saveUserPreset() {
+        let name = newPresetName.trimmingCharacters(
+            in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        do {
+            _ = try PresetStore.add(name: name, edit: photo.edit)
+            userPresets = PresetStore.load()
+        } catch {
+            errorMessage = (error as? WaslaError)?.errorDescription
+                ?? error.localizedDescription
+        }
+    }
+
+    private func deleteUserPreset(_ preset: UserPreset) {
+        do {
+            try PresetStore.delete(id: preset.id)
+            userPresets = PresetStore.load()
+        } catch {
+            errorMessage = (error as? WaslaError)?.errorDescription
+                ?? error.localizedDescription
+        }
+    }
+
+    private func exportUserPreset(_ preset: UserPreset) {
+        do {
+            let data = try PresetStore.exportData(preset)
+            let url = UniqueFileName.uniqueURL(
+                in: FileManager.default.temporaryDirectory,
+                baseName: preset.name, pathExtension: "waslapreset")
+            try data.write(to: url, options: [.atomic])
+            shareURLs = [url]
+            showShare = true
+        } catch {
+            errorMessage = (error as? WaslaError)?.errorDescription
+                ?? error.localizedDescription
+        }
+    }
+
+    /// استيراد ملف بريست وَصلة أو XMP من Lightroom — يُحفظ
+    /// بريستًا خاصًا ويُطبق فورًا، وحدود XMP في XMPParser.
+    private func importPresetFile(_ url: URL) {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: url)
+            let ext = url.pathExtension.lowercased()
+            let name: String
+            let edit: EditSettings
+            if ext == "xmp" {
+                let result = try XMPParser.parse(data: data)
+                name = result.name
+                    ?? url.deletingPathExtension().lastPathComponent
+                edit = result.edit
+            } else {
+                let preset = try PresetStore.importPreset(data: data)
+                name = preset.name
+                edit = preset.edit
+            }
+            let saved = try PresetStore.add(name: name, edit: edit)
+            userPresets = PresetStore.load()
+            performChange {
+                photo.edit = saved.edit
+                photo.appliedPresetName = saved.name
+            }
+        } catch {
+            errorMessage = (error as? WaslaError)?.errorDescription
+                ?? error.localizedDescription
+        }
     }
 
     /// تبديل الصورة من شريط المصغرات: حفظ تعديل الحالية أولًا،
@@ -1214,12 +1739,14 @@ struct EditorView: View {
     /// تصدير/مشاركة الصورة الحالية المعدّلة بنفس مسار التصدير
     /// الحالي (ExportService) في الخلفية، دون إغلاق المحرر.
     private func exportCurrent() {
-        guard !isExporting, photo.previewData != nil else { return }
+        guard !isExporting,
+              photo.previewData != nil || photo.originalURL != nil
+        else { return }
         isExporting = true
         let item = photo
         Task { @MainActor in
             let result = await Task.detached(priority: .userInitiated) {
-                Result { try ExportService.exportEdited(item) }
+                Result { try ExportService.exportEditedDetailed(item).url }
                     .mapError { ($0 as? WaslaError)
                         ?? .exportFailed(name: item.fileName) }
             }.value
@@ -1243,6 +1770,7 @@ struct EditorView: View {
         rendered = nil
         histogram = HistogramData()
         exif = nil
+        rawDecodable = nil
         let photoID = photo.id
         let previewData = photo.previewData
         let originalURL = photo.originalURL
@@ -1258,6 +1786,18 @@ struct EditorView: View {
             if photo.iso == nil, let iso = loaded?.iso {
                 photo.iso = iso
             }
+        }
+        if RawFormat.isRaw(extension: photo.format),
+           let originalURL = photo.originalURL {
+            Task { @MainActor in
+                let probe = await Task.detached(priority: .utility) {
+                    RawEngine.probe(url: originalURL)
+                }.value
+                guard photo.id == photoID else { return }
+                rawDecodable = probe != nil
+            }
+        } else {
+            rawDecodable = false
         }
         rerender()
     }
@@ -1282,7 +1822,7 @@ struct EditorView: View {
             else { return }
             let result = await Task.detached(priority: .userInitiated) {
                 () -> (UIImage?, HistogramData) in
-                let image = ImageEditor.render(data: data, edit: edit)
+                let image = ImageEditor.renderPreview(data: data, edit: edit)
                 return (image,
                         image.map { Self.histogram(from: $0) }
                             ?? HistogramData())
@@ -1299,21 +1839,256 @@ struct EditorView: View {
         }
     }
 
+    /// أوتو المرحلة 07: تحليل ذكي كامل ثم مراجعة نتائج بثقة
+    /// قبل التطبيق — لا تطبيق صامت، والتراجع متاح بعد التطبيق.
     private func runAuto() {
         guard let data = photo.previewData else { return }
         autoTask?.cancel()
         isAnalyzing = true
         let iso = photo.iso
         autoTask = Task { @MainActor in
-            let edit = await Task.detached(priority: .userInitiated) {
-                AutoEnhance.analyze(data: data, iso: iso)
+            let analysis = await Task.detached(
+                priority: .userInitiated) {
+                VisionSmartAnalyzer.analyze(data: data, iso: iso)
             }.value
             isAnalyzing = false
-            guard !Task.isCancelled else { return }
-            performChange {
-                photo.edit = edit
-                photo.appliedPresetName = "أوتو"
+            guard !Task.isCancelled, let analysis else { return }
+            pendingAuto = analysis
+            showAutoReview = true
+        }
+    }
+
+    private func autoReviewSheet(_ analysis: SmartAnalysis)
+        -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("مراجعة الأوتو الذكي")
+                .font(.headline)
+                .lineLimit(1)
+            Text("ثقة القرار \(Int((analysis.autoConfidence * 100).rounded()))٪ — درجة جودة \(Int(analysis.qualityScore.rounded())) من 100")
+                .font(.subheadline)
+                .foregroundStyle(WaslaTheme.textSecondary)
+                .lineLimit(2)
+            if analysis.findings.isEmpty {
+                Text("لا ملاحظات: إضاءة ولون وحدة ضمن الحدود")
+                    .font(.subheadline)
+                    .foregroundStyle(WaslaTheme.textSecondary)
+            } else {
+                ForEach(analysis.findings) { finding in
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(WaslaTheme.warning)
+                        Text("\(finding.kind.rawValue) — ثقة \(Int((finding.confidence * 100).rounded()))٪")
+                            .font(.subheadline)
+                            .lineLimit(1)
+                    }
+                }
             }
+            Text("يُطبق على وصفة التعديل فقط، الأصل لا يُمس، والتراجع متاح.")
+                .font(.caption)
+                .foregroundStyle(WaslaTheme.textSecondary)
+            HStack(spacing: 10) {
+                Button("إلغاء", role: .cancel) {
+                    showAutoReview = false
+                    pendingAuto = nil
+                }
+                .font(.subheadline)
+                .frame(minWidth: 44, minHeight: 44)
+                Spacer(minLength: 4)
+                Button {
+                    performChange {
+                        // قناع اللاعب وقص المستخدم الحاليان لا
+                        // يدهسهما الأوتو
+                        var edit = analysis.suggestedEdit
+                        edit.maskEnabled = photo.edit.maskEnabled
+                        edit.maskInverted = photo.edit.maskInverted
+                        edit.maskExposure = photo.edit.maskExposure
+                        edit.maskShadows = photo.edit.maskShadows
+                        edit.maskClarity = photo.edit.maskClarity
+                        edit.maskBackgroundNoise =
+                            photo.edit.maskBackgroundNoise
+                        edit.crop = photo.edit.crop
+                        photo.edit = edit
+                        photo.appliedPresetName = "أوتو ذكي"
+                    }
+                    showAutoReview = false
+                    pendingAuto = nil
+                } label: {
+                    Text("تطبيق الأوتو")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
+                        .background(WaslaTheme.accent,
+                                    in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("editor-auto-apply")
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .waslaScreen()
+        .presentationDetents([.medium])
+    }
+
+    // MARK: - أقنعة اللاعب (المرحلة 07)
+
+    /// لوحة قناع كما مرجع المستخدم: تحديد لاعب بتقسيم أشخاص
+    /// Vision، إضافة/طرح، منزلقات تعريض/ظلال/وضوح على اللاعب
+    /// ونويز خلفية منفصل، وقص ذكي حول اللاعب. بلا شخص مكتشف
+    /// تُعطَّل بصدق بدل قناع وهمي.
+    private var maskPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("تحديد اللاعب")
+                    .font(.headline)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let detected = maskPersonDetected {
+                    Text(detected ? "لاعب مكتشف" : "لا لاعب مكتشف")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(detected
+                                         ? Color.green
+                                         : WaslaTheme.warning)
+                        .lineLimit(1)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            Toggle(isOn: Binding(
+                get: { photo.edit.maskEnabled },
+                set: { value in
+                    performChange { photo.edit.maskEnabled = value }
+                })) {
+                Text("تفعيل القناع")
+                    .font(.subheadline)
+                    .lineLimit(1)
+            }
+            .tint(WaslaTheme.accent)
+            .disabled(maskPersonDetected != true)
+            .accessibilityIdentifier("editor-mask-toggle")
+            if maskPersonDetected == false {
+                Text("لم يكتشف Vision شخصًا في هذه الصورة، فلا قناع يُطبق. جرّب صورة فيها لاعب واضح.")
+                    .font(.caption)
+                    .foregroundStyle(WaslaTheme.textSecondary)
+            }
+            HStack(spacing: 8) {
+                maskModeButton(title: "إضافة — على اللاعب",
+                               inverted: false)
+                maskModeButton(title: "طرح — على الخلفية",
+                               inverted: true)
+            }
+            .disabled(!photo.edit.maskEnabled)
+            sliderRow("التعريض", \.maskExposure, -2...2,
+                      format: .exposure)
+            sliderRow("الظلال", \.maskShadows, -100...100,
+                      format: .signed)
+            sliderRow("الوضوح", \.maskClarity, -100...100,
+                      format: .signed)
+            sliderRow("نويز الخلفية", \.maskBackgroundNoise,
+                      0...100, format: .plain)
+            WaslaHairline()
+            Text("قص ذكي حول اللاعب")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            HStack(spacing: 8) {
+                smartCropButton(title: "3:2", aspect: 3.0 / 2.0)
+                smartCropButton(title: "4:5", aspect: 4.0 / 5.0)
+                smartCropButton(title: "1:1", aspect: 1)
+                smartCropButton(title: "16:9", aspect: 16.0 / 9.0)
+            }
+            Text("يعتمد على مواضع الأشخاص والبروز؛ موضع الكرة يحتاج نموذجًا مدربًا غير موجود بعد.")
+                .font(.caption)
+                .foregroundStyle(WaslaTheme.textSecondary)
+        }
+        .disabled(maskPersonDetected == nil)
+        .onAppear { detectMaskPerson() }
+        .onChange(of: photo.id) { _, _ in
+            maskPersonDetected = nil
+            detectMaskPerson()
+        }
+    }
+
+    private func maskModeButton(title: String,
+                                inverted: Bool) -> some View {
+        let isSelected = photo.edit.maskInverted == inverted
+        return Button {
+            performChange { photo.edit.maskInverted = inverted }
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(isSelected
+                                          ? .semibold : .regular))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(isSelected ? WaslaTheme.accent
+                                       : WaslaTheme.background,
+                            in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isSelected ? .white
+                                    : WaslaTheme.textPrimary)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func smartCropButton(title: String,
+                                 aspect: Double) -> some View {
+        Button {
+            runSmartCrop(aspect: aspect)
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(WaslaTheme.background,
+                            in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(maskPersonDetected != true)
+        .accessibilityLabel("قص ذكي بنسبة \(title) حول اللاعب")
+    }
+
+    private func detectMaskPerson() {
+        guard let data = photo.previewData else {
+            maskPersonDetected = false
+            return
+        }
+        Task { @MainActor in
+            let detected = await Task.detached(
+                priority: .userInitiated) {
+                PersonMaskEngine.detectsPerson(data: data)
+            }.value
+            maskPersonDetected = detected
+            if !detected, photo.edit.maskEnabled {
+                photo.edit.maskEnabled = false
+            }
+        }
+    }
+
+    private func runSmartCrop(aspect: Double) {
+        guard let data = photo.previewData else { return }
+        let iso = photo.iso
+        let imageAspect = imageAspect
+        Task { @MainActor in
+            let crop = await Task.detached(
+                priority: .userInitiated) { () -> CropSettings? in
+                guard let analysis = VisionSmartAnalyzer.analyze(
+                    data: data, iso: iso) else { return nil }
+                return SmartSortLogic.smartCrop(
+                    subjects: analysis.personBoxes, aspect: aspect,
+                    imageAspect: imageAspect)
+            }.value
+            guard let crop else {
+                errorMessage = "تعذر القص الذكي: لا موضوع واضح في الصورة."
+                return
+            }
+            performChange { photo.edit.crop = crop }
+            tool = .crop
         }
     }
 }
@@ -1421,5 +2196,135 @@ struct EditorSlider: View {
                 isDragging = false
                 onEditingChanged(false)
             }
+    }
+}
+
+/// معاينة 100% (المرحلة 05): قصّة مركزية ببكسلات أصلية من
+/// RAW نفسه إن فكّه النظام، وإلا من المعاينة المدمجة موسومة
+/// بذلك. قبل/بعد بتبديل فوري لفحص أثر النويز على التفاصيل.
+struct PixelPreviewView: View {
+    let photo: PhotoItem
+    let rawDecodable: Bool?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var afterImage: UIImage?
+    @State private var beforeImage: UIImage?
+    @State private var sourceLabel = "جارٍ تجهيز القصّة…"
+    @State private var showBefore = false
+    @State private var failed = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("معاينة 100%")
+                        .font(.headline)
+                        .lineLimit(1)
+                    Text(sourceLabel)
+                        .font(.caption2)
+                        .foregroundStyle(WaslaTheme.textSecondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Button(showBefore ? "بعد" : "قبل") {
+                    showBefore.toggle()
+                }
+                .font(.subheadline.weight(.semibold))
+                .frame(minWidth: 56, minHeight: 44)
+                .disabled(beforeImage == nil)
+                .accessibilityIdentifier("pixel-before-after")
+                Button("تم") { dismiss() }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minWidth: 48, minHeight: 44)
+                    .accessibilityIdentifier("pixel-close")
+            }
+            .padding(.horizontal, 14)
+            .background(WaslaTheme.panel)
+            WaslaHairline()
+            Group {
+                if let image = showBefore ? beforeImage : afterImage {
+                    ScrollView([.horizontal, .vertical],
+                               showsIndicators: true) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .frame(width: image.size.width,
+                                   height: image.size.height)
+                    }
+                    .background(Color.black)
+                } else if failed {
+                    VStack(spacing: 10) {
+                        Image(systemName: "photo.badge.exclamationmark")
+                            .font(.system(size: 34, weight: .light))
+                        Text(WaslaError.noPreview(name: photo.fileName)
+                            .errorDescription ?? "")
+                            .font(.caption)
+                            .multilineTextAlignment(.center)
+                    }
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black)
+                    .padding(24)
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.black)
+                }
+            }
+        }
+        .waslaScreen()
+        .onAppear { load() }
+    }
+
+    private func load() {
+        let item = photo
+        let decodable = rawDecodable
+        Task { @MainActor in
+            let result = await Task.detached(priority: .userInitiated) {
+                () -> (after: UIImage?, before: UIImage?, label: String) in
+                let cropSize = CGSize(width: 1400, height: 1000)
+                if RawFormat.isRaw(extension: item.format),
+                   decodable == true, let url = item.originalURL,
+                   let after = try? RawEngine.render(
+                       url: url, edit: item.edit, centerCropSize: cropSize),
+                   let before = try? RawEngine.render(
+                       url: url, edit: EditSettings(),
+                       centerCropSize: cropSize) {
+                    let label = "قصّة \(after.cgImage.width)×\(after.cgImage.height)"
+                        + " من RAW الأصلي — بكسلات أصلية"
+                    return (UIImage(cgImage: after.cgImage),
+                            UIImage(cgImage: before.cgImage), label)
+                }
+                guard let data = item.previewData,
+                      let afterFull = ImageEditor.render(
+                          data: data, edit: item.edit),
+                      let beforeFull = ImageEditor.render(
+                          data: data, edit: EditSettings())
+                else { return (nil, nil, "") }
+                let label = RawFormat.isRaw(extension: item.format)
+                    ? "قصّة من معاينة JPEG المدمجة — النظام لا يفك هذا RAW"
+                    : "قصّة بكسلات أصلية من الملف"
+                return (Self.centerCrop(afterFull, size: cropSize),
+                        Self.centerCrop(beforeFull, size: cropSize), label)
+            }.value
+            afterImage = result.after
+            beforeImage = result.before
+            failed = result.after == nil
+            sourceLabel = result.label.isEmpty
+                ? (WaslaError.noPreview(name: photo.fileName)
+                    .errorDescription ?? "")
+                : result.label
+        }
+    }
+
+    private nonisolated static func centerCrop(_ image: UIImage,
+                                               size: CGSize) -> UIImage? {
+        guard let cgImage = image.cgImage else { return nil }
+        let width = min(size.width, CGFloat(cgImage.width))
+        let height = min(size.height, CGFloat(cgImage.height))
+        let rect = CGRect(x: (CGFloat(cgImage.width) - width) / 2,
+                          y: (CGFloat(cgImage.height) - height) / 2,
+                          width: width, height: height)
+        guard let cropped = cgImage.cropping(to: rect) else { return nil }
+        return UIImage(cgImage: cropped)
     }
 }

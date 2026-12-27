@@ -10,6 +10,7 @@ struct ContentView: View {
         case shoot = "تصوير"
         case photobooth = "فوتوبوث"
         case camera = "كاميرا"
+        case settings = "إعدادات"
         var id: String { rawValue }
         var accessibilityID: String {
             switch self {
@@ -17,6 +18,7 @@ struct ContentView: View {
             case .shoot: return "section-shoot"
             case .photobooth: return "section-photobooth"
             case .camera: return "section-camera"
+            case .settings: return "section-settings"
             }
         }
         var icon: String {
@@ -25,12 +27,19 @@ struct ContentView: View {
             case .shoot: return "camera.viewfinder"
             case .photobooth: return "person.crop.rectangle.stack"
             case .camera: return "camera"
+            case .settings: return "gearshape"
             }
         }
     }
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var section: Section = .match
+    @EnvironmentObject private var settings: AppSettings
+    /// حالة واجهة محفوظة: آخر قسم يبقى بعد الإغلاق (المرحلة 10).
+    @AppStorage("wasla.ui.section") private var sectionRaw = Section.match.rawValue
+    private var section: Section {
+        get { Section(rawValue: sectionRaw) ?? .match }
+        nonmutating set { sectionRaw = newValue.rawValue }
+    }
     @StateObject private var cameraEngine = CameraEngine()
 
     var body: some View {
@@ -52,7 +61,6 @@ struct ContentView: View {
         }
         .background(WaslaTheme.background)
         .tint(WaslaTheme.accent)
-        .preferredColorScheme(.dark)
     }
 
     private var content: some View {
@@ -62,6 +70,7 @@ struct ContentView: View {
             case .shoot: ShootView(engine: cameraEngine)
             case .photobooth: PhotoboothView()
             case .camera: CameraView(engine: cameraEngine)
+            case .settings: SettingsView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -103,6 +112,26 @@ struct ContentView: View {
         .background(WaslaTheme.background)
     }
 
+    private func label(for item: Section) -> String {
+        switch item {
+        case .match: return settings.t("مباراة", "Match")
+        case .shoot: return settings.t("تصوير", "Shoot")
+        case .photobooth: return settings.t("فوتوبوث", "Photobooth")
+        case .camera: return settings.t("كاميرا", "Camera")
+        case .settings: return settings.t("إعدادات", "Settings")
+        }
+    }
+
+    private func shortcutKey(for item: Section) -> KeyEquivalent {
+        switch item {
+        case .match: return "1"
+        case .shoot: return "2"
+        case .photobooth: return "3"
+        case .camera: return "4"
+        case .settings: return "5"
+        }
+    }
+
     private func tabButton(_ item: Section, isRail: Bool) -> some View {
         let isSelected = section == item
         return Button {
@@ -111,7 +140,7 @@ struct ContentView: View {
             VStack(spacing: 3) {
                 Image(systemName: item.icon)
                     .font(.system(size: 19, weight: .regular))
-                Text(item.rawValue)
+                Text(label(for: item))
                     .font(.caption2)
                     .lineLimit(1)
             }
@@ -126,7 +155,8 @@ struct ContentView: View {
                          : isSelected ? WaslaTheme.accent
                                       : WaslaTheme.textSecondary)
         .accessibilityIdentifier(item.accessibilityID)
-        .accessibilityLabel(item.rawValue)
+        .accessibilityLabel(label(for: item))
+        .keyboardShortcut(shortcutKey(for: item), modifiers: .command)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

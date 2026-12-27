@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
+import Photos
 
 /// وضع المباراة بجلسات محفوظة: يستقبل ← يعدّل ← يرسل.
 /// الصور والتعديلات والتقييمات في SwiftData، والأصول منسوخة على القرص
@@ -50,13 +51,23 @@ struct MatchView: View {
     @State private var pendingDuplicates: [URL] = []
     @State private var showDuplicateChoice = false
     @State private var showImportChoice = false
+    @StateObject private var receiveCoordinator = ReceiveCoordinator()
+    @State private var showReceive = false
+    @State private var showMatchInfo = false
+    @State private var showPasteGroups = false
+    @State private var showSmartSort = false
+    @State private var showExportSheet = false
+    @State private var showFilesExporter = false
+    /// دفعة تصدير توقفت بالإلغاء: المتبقي قابل للاستئناف بنفس الإعدادات.
+    @State private var pendingExport: (job: ExportEngine.Job,
+                                      ids: [UUID])?
 
     /// شبكة كثيفة حافة لحافة: مصغرات مربعة بفواصل 2pt.
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: isCompact ? 112 : 160), spacing: 2)]
     }
     private nonisolated static let imageExtensions: Set<String> = [
-        "CR2", "CR3", "NEF", "NRW", "ARW", "RAF", "RW2", "ORF", "DNG",
+        "CR2", "CR3", "NEF", "NRW", "ARW", "RAF", "RW2", "ORF", "PEF", "DNG",
         "JPG", "JPEG", "HEIC", "HEIF", "PNG", "TIFF", "TIF",
     ]
 
@@ -70,7 +81,11 @@ struct MatchView: View {
     }
 
     private var activeRecords: [PhotoRecord] {
-        sessionRecords.filter { !$0.isTrashed }
+        ReceiveLogic.sortedByCaptureOrder(
+            sessionRecords.filter { !$0.isTrashed },
+            captureDate: { $0.captureDate },
+            receivedAt: { $0.importedAt },
+            fileName: { $0.fileName })
     }
 
     private var trashedRecords: [PhotoRecord] {
@@ -81,15 +96,22 @@ struct MatchView: View {
         VStack(spacing: 0) {
             topBar
             WaslaHairline()
+            if receiveCoordinator.isRunning || receiveCoordinator.pendingCount > 0 {
+                receiveStrip
+                WaslaHairline()
+            }
             if activeRecords.isEmpty {
                 emptyState
             } else {
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 2) {
-                        ForEach(activeRecords) { record in
-                            cell(record)
+                GeometryReader { geo in
+                    ScrollView {
+                        LazyVGrid(columns: columns, spacing: 2) {
+                            ForEach(activeRecords) { record in
+                                cell(record)
+                            }
                         }
                     }
+                    .simultaneousGesture(dragSelectionGesture(width: geo.size.width))
                 }
             }
             if isBusy {
@@ -102,7 +124,21 @@ struct MatchView: View {
             }
         }
         .waslaScreen()
-        .onAppear { ensureSession() }
+        .onChange(of: errorMessage) { _, newValue in
+            if let newValue {
+                let isExport = newValue.contains("تصدير")
+                    || newValue.contains("ألبوم")
+                DiagnosticLog.shared.log(
+                    isExport ? .export : .session, level: .error,
+                    source: isExport ? "تصدير" : "مباراة",
+                    message: newValue)
+            }
+        }
+        .onAppear {
+            ensureSession()
+            configureReceive()
+        }
+        .onChange(of: lastSessionID) { _, _ in configureReceive() }
         .task(id: activeRecords.map(\.id)) { await loadThumbnails() }
         .fileImporter(isPresented: $showImporter,
                       allowedContentTypes: importKind == .files ? [.image, .rawImage] : [.folder],
@@ -145,12 +181,79 @@ struct MatchView: View {
             }
         }
         .sheet(isPresented: $showShare) { ShareSheet(items: shareURLs) }
+        .sheet(isPresented: $showExportSheet) {
+            ExportSheetView(
+                selectedCount: selection.count,
+                remainingCount: remainingExportCount,
+                onRun: { job in runExport(job: job) })
+        }
+        .sheet(isPresented: $showFilesExporter) {
+            FilesExporter(urls: shareURLs) { saved in
+                statusMessage = saved
+                    ? "حُفظت الملفات في المكان الذي اخترته"
+                    : "أُلغي الحفظ في الملفات — الملفات المجهزة لم تُحفظ"
+            }
+        }
+        .sheet(isPresented: $showPasteGroups) {
+            CopyGroupsSheet { groups in
+                applyClipboardToSelection(groups: groups)
+            }
+        }
+        .sheet(isPresented: $showSmartSort) {
+            SmartSortView(
+                items: activeRecords.map { record in
+                    SmartSortItem(id: record.id,
+                                  fileName: record.fileName,
+                                  iso: record.iso,
+                                  captureDate: record.captureDate,
+                                  thumbnailData: thumbnails[record.id],
+                                  savedAnalysis: record.smartAnalysis)
+                },
+                loadPreview: { [paths = Dictionary(
+                    uniqueKeysWithValues: activeRecords.map {
+                        ($0.id, ($0.relativePath, $0.format))
+                    })] id in
+                    guard let entry = paths[id] else { return nil }
+                    return await Task.detached(priority: .userInitiated) {
+                        Self.loadPreview(recordID: id,
+                                         relativePath: entry.0,
+                                         format: entry.1)
+                    }.value
+                },
+                onSaveAnalysis: { id, analysis in
+                    if let record = allRecords
+                        .first(where: { $0.id == id }) {
+                        record.smartAnalysis = analysis
+                        _ = saveContext()
+                    }
+                },
+                onApplyAuto: { chosen in
+                    applyReviewedAuto(chosen)
+                },
+                onSelectBest: { ids in
+                    selection = Set(ids)
+                    isSelecting = true
+                    showSmartSort = false
+                    statusMessage = "حُددت \(ids.count) لقطة مرشحة — راجعها قبل أي إجراء"
+                })
+            .presentationDetents([.large])
+            .presentationDragIndicator(.hidden)
+        }
         .sheet(isPresented: $showTrash) {
             TrashView(records: trashedRecords,
                       onRestore: restoreFromTrash,
                       onDeletePermanently: deletePermanently)
         }
         .sheet(isPresented: $showStorage) { StorageInfoView() }
+        .sheet(isPresented: $showReceive) {
+            ReceiveView(coordinator: receiveCoordinator,
+                        sessionName: currentSession?.name ?? "جلسة")
+        }
+        .sheet(isPresented: $showMatchInfo) {
+            if let session = currentSession {
+                MatchInfoView(session: session, onSave: { saveContext() })
+            }
+        }
         .alert("حدث خطأ", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
@@ -201,6 +304,13 @@ struct MatchView: View {
         HStack(spacing: 2) {
             sessionMenu
             Spacer(minLength: 4)
+            WaslaIconButton(icon: "antenna.radiowaves.left.and.right",
+                            label: "الاستقبال الفوري",
+                            isSelected: receiveCoordinator.isRunning) {
+                configureReceive()
+                showReceive = true
+            }
+            .accessibilityIdentifier("match-receive")
             WaslaIconButton(icon: "square.and.arrow.down", label: "استيراد",
                             isDisabled: isBusy || currentSession == nil) {
                 showImportChoice = true
@@ -218,11 +328,80 @@ struct MatchView: View {
                 exportSelection()
             }
             .accessibilityIdentifier("match-export")
+            WaslaIconButton(icon: "sparkles", label: "فرز ذكي",
+                            isDisabled: activeRecords.isEmpty || isBusy) {
+                showSmartSort = true
+            }
+            .accessibilityIdentifier("match-smart-sort")
             overflowMenu
         }
         .padding(.horizontal, 8)
         .frame(minHeight: 52)
         .background(WaslaTheme.panel)
+    }
+
+    private func configureReceive() {
+        receiveCoordinator.configure(
+            session: currentSession, modelContext: modelContext,
+            knownFingerprints: Set(sessionRecords.map(\.fingerprint)))
+    }
+
+    private var receiveStrip: some View {
+        Button {
+            configureReceive()
+            showReceive = true
+        } label: {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(receiveCoordinator.isRunning ? Color.green
+                                                       : WaslaTheme.warning)
+                    .frame(width: 8, height: 8)
+                Text(receiveCoordinator.isRunning
+                     ? "الاستقبال يعمل — الصور تصل إلى هذه الجلسة"
+                     : "في الطابور صور لم تكتمل")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if receiveCoordinator.pendingCount > 0 {
+                    Text("متبقٍ \(receiveCoordinator.pendingCount)")
+                        .font(.caption.monospacedDigit())
+                        .lineLimit(1)
+                }
+                if !receiveCoordinator.speedText.isEmpty {
+                    Text(receiveCoordinator.speedText)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(WaslaTheme.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(WaslaTheme.textPrimary)
+        .background(WaslaTheme.panel)
+        .accessibilityIdentifier("match-receive-strip")
+    }
+
+    /// تحديد بالسحب فوق الشبكة في وضع التحديد: يحدد كل خلية
+    /// يمر عليها الإصبع. خارج وضع التحديد لا يتدخل في التمرير.
+    private func dragSelectionGesture(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onChanged { value in
+                guard isSelecting, width > 0, !activeRecords.isEmpty else { return }
+                let minCell: CGFloat = isCompact ? 112 : 160
+                let columnCount = max(1, Int((width + 2) / (minCell + 2)))
+                let cellSize = (width - CGFloat(columnCount - 1) * 2)
+                    / CGFloat(columnCount)
+                guard cellSize > 0 else { return }
+                let column = min(columnCount - 1,
+                                 max(0, Int(value.location.x / (cellSize + 2))))
+                let row = max(0, Int(value.location.y / (cellSize + 2)))
+                let index = row * columnCount + column
+                guard activeRecords.indices.contains(index) else { return }
+                selection.insert(activeRecords[index].id)
+            }
     }
 
     private func toggleSelecting() {
@@ -266,7 +445,7 @@ struct MatchView: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
-                    Text("\(activeRecords.count) صورة")
+                    Text("\(activeRecords.count) صورة — متبقٍ للتصدير \(activeRecords.filter { $0.exportedAt == nil }.count)")
                         .font(.caption2)
                         .foregroundStyle(WaslaTheme.textSecondary)
                         .lineLimit(1)
@@ -293,6 +472,9 @@ struct MatchView: View {
                           systemImage: "externaldrive")
                 }
                 .disabled(isBusy)
+            }
+            Button { showMatchInfo = true } label: {
+                Label("بيانات المباراة", systemImage: "sportscourt")
             }
             Button { showTrash = true } label: {
                 Label("سلة المحذوفات (\(trashedRecords.count))", systemImage: "trash")
@@ -349,8 +531,19 @@ struct MatchView: View {
                     ForEach(PresetLibrary.all) { preset in
                         Button(preset.name) { applyPresetToSelection(preset) }
                     }
+                    let mine = PresetStore.load()
+                    if !mine.isEmpty {
+                        Divider()
+                        ForEach(mine) { preset in
+                            Button(preset.name) {
+                                applyPresetToSelection(
+                                    Preset(name: preset.name,
+                                           edit: preset.edit))
+                            }
+                        }
+                    }
                 } label: {
-                    Label("بريست", systemImage: "wand.and.stars")
+                    selectionLabel("بريست", icon: "wand.and.stars")
                         .font(.subheadline)
                         .lineLimit(1)
                         .frame(minHeight: 44)
@@ -358,8 +551,18 @@ struct MatchView: View {
                 }
                 .disabled(selection.isEmpty || isBusy)
                 .accessibilityLabel("تطبيق بريست على المحدد")
+                Button { applyNoiseToSelection() } label: {
+                    selectionLabel("نويز", icon: "waveform.path.ecg")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .disabled(selection.isEmpty || isBusy)
+                .accessibilityIdentifier("match-noise-iso")
+                .accessibilityLabel("إزالة نويز جماعية حسب ISO كل صورة")
                 Button { applyAutoToSelection() } label: {
-                    Label("أوتو", systemImage: "sparkles")
+                    selectionLabel("أوتو", icon: "sparkles")
                         .font(.subheadline)
                         .lineLimit(1)
                         .frame(minHeight: 44)
@@ -367,22 +570,46 @@ struct MatchView: View {
                 }
                 .disabled(selection.isEmpty || isBusy)
                 .accessibilityLabel("تطبيق أوتو على المحدد")
-                Button { exportSelection() } label: {
-                    Label("مشاركة", systemImage: "square.and.arrow.up")
-                        .font(.subheadline.weight(.semibold))
+                Button { showPasteGroups = true } label: {
+                    selectionLabel("لصق", icon: "doc.on.clipboard")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .disabled(selection.isEmpty || isBusy
+                          || EditClipboard.load() == nil)
+                .accessibilityIdentifier("match-paste-edits")
+                .accessibilityLabel("لصق إعدادات منسوخة مختارة على المحدد")
+                Button { showExportSheet = true } label: {
+                    selectionLabel("تعديل وتصدير",
+                                   icon: "square.and.arrow.up")
+                        .font(.subheadline.weight(.bold))
                         .lineLimit(1)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .foregroundStyle(WaslaTheme.accent)
                 .disabled(selection.isEmpty || isBusy)
-                .accessibilityLabel("استخراج ومشاركة المحدد")
+                .accessibilityIdentifier("match-edit-export")
+                .accessibilityLabel("تعديل وتصدير المحدد دفعة واحدة")
             }
             .buttonStyle(.plain)
             .foregroundStyle(WaslaTheme.textPrimary)
             .padding(.horizontal, 12)
             .frame(minHeight: 52)
             .background(WaslaTheme.panel)
+        }
+    }
+
+    /// عنوان فعل التحديد: أيقونة وعنوان على الآيباد، عنوان فقط
+    /// على الآيفون حتى لا ينكسر الشريط مع أربعة أفعال.
+    @ViewBuilder
+    private func selectionLabel(_ title: String, icon: String) -> some View {
+        if isCompact {
+            Label(title, systemImage: icon).labelStyle(.titleOnly)
+        } else {
+            Label(title, systemImage: icon).labelStyle(.titleAndIcon)
         }
     }
 
@@ -417,8 +644,19 @@ struct MatchView: View {
                     .foregroundStyle(WaslaTheme.textSecondary)
                     .lineLimit(2)
                 Spacer(minLength: 4)
+                if let pending = pendingExport {
+                    Button("استئناف") {
+                        runExport(job: pending.job,
+                                  resumeIDs: pending.ids)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(WaslaTheme.accent)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier("match-export-resume")
+                }
                 WaslaIconButton(icon: "xmark", label: "إخفاء الحالة") {
                     statusMessage = nil
+                    pendingExport = nil
                 }
             }
             .padding(.leading, 14)
@@ -460,6 +698,7 @@ struct MatchView: View {
         let isSelected = selection.contains(record.id)
         return cellBody(record, isSelected: isSelected)
             .accessibilityElement(children: .ignore)
+            .accessibilityIdentifier("match-photo-\(record.fileName)")
             .accessibilityLabel(cellAccessibilityLabel(record, isSelected: isSelected))
             .accessibilityHint(isSelecting
                                ? "اضغط للتحديد أو إلغاء التحديد"
@@ -609,9 +848,18 @@ struct MatchView: View {
             .contains(record.format.uppercased())
         let needsReview = record.appliedPresetName != nil
             && record.verificationRaw != PhotoItem.Verification.ok.rawValue
+        let isPair = record.pairKey != nil && activeRecords.contains {
+            $0.id != record.id && $0.pairKey == record.pairKey
+        }
+        let smart = record.smartAnalysis
         if record.isStarred || record.rating > 0 || record.isRejected
-            || showFormat || needsReview {
+            || showFormat || needsReview || isPair || smart != nil
+            || record.exportedAt != nil {
             HStack(spacing: 5) {
+                if record.exportedAt != nil {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                }
                 if record.isStarred {
                     Image(systemName: "star.fill")
                         .foregroundStyle(.yellow)
@@ -629,6 +877,16 @@ struct MatchView: View {
                 }
                 if showFormat {
                     Text(record.format.uppercased())
+                }
+                if isPair {
+                    Text("زوج")
+                }
+                if let smart {
+                    if smart.isBlurry {
+                        Image(systemName: "camera.metering.unknown")
+                            .foregroundStyle(WaslaTheme.warning)
+                    }
+                    Text("\(Int(smart.qualityScore.rounded()))")
                 }
             }
             .font(.caption2.weight(.semibold))
@@ -659,6 +917,11 @@ struct MatchView: View {
     // MARK: - الجلسات
 
     private func ensureSession() {
+        if let seeded = UITestSeed.seedIfRequested(
+            modelContext: modelContext, sessions: sessions) {
+            lastSessionID = seeded.uuidString
+            return
+        }
         if sessions.isEmpty {
             let session = SessionRecord(name: SessionLogic.uniqueSessionName(base: "جلسة", existing: []))
             modelContext.insert(session)
@@ -788,7 +1051,7 @@ struct MatchView: View {
                 case .imported(let file):
                     let record = PhotoRecord(
                         id: file.id, sessionID: sessionID, fileName: file.fileName,
-                        format: file.format, fileSize: file.fileSize,
+                        format: file.format, fileSize: file.fileSize, iso: file.iso,
                         fingerprint: file.fingerprint, relativePath: file.relativePath,
                         previewWidth: file.previewWidth, previewHeight: file.previewHeight,
                         hasPreview: file.hasPreview,
@@ -913,8 +1176,10 @@ struct MatchView: View {
         guard let data = try? Data(contentsOf: original, options: [.mappedIfSafe]) else { return nil }
         let preview: Data?
         if RawFormat.isRaw(extension: format) {
+            // معاينة مدمجة للعرض السريع، أو مولدة من RAW نفسه
+            // مصغرة إن غابت — التصدير من الأصل كامل الدقة دائمًا.
             preview = EmbeddedPreviewExtractor.extract(from: data)?.data
-                ?? (UIImage(data: data) != nil ? data : nil)
+                ?? RawEngine.generatedPreview(url: original)?.data
         } else {
             preview = UIImage(data: data) != nil ? data : nil
         }
@@ -1092,10 +1357,306 @@ struct MatchView: View {
         }
     }
 
+    /// تطبيق أوتو راجعه المصور في شاشة الفرز الذكي (المرحلة
+    /// 07) على صور اختارها صراحة — لا تطبيق تلقائي بلا مراجعة.
+    private func applyReviewedAuto(
+        _ chosen: [(UUID, EditSettings)]) {
+        let generation = beginOperation()
+        operationTask = Task { @MainActor in
+            var tally = OperationTally()
+            for (index, pair) in chosen.enumerated() {
+                guard isCurrent(generation) else { return }
+                progressText = "أوتو مراجَع: \(index + 1) من \(chosen.count)"
+                guard let record = activeRecords
+                    .first(where: { $0.id == pair.0 }) else {
+                    tally.recordSkipped()
+                    continue
+                }
+                let id = record.id, path = record.relativePath
+                let format = record.format, edit = pair.1
+                let thumbnail = await Task.detached(
+                    priority: .userInitiated) { () -> Data? in
+                    guard let preview = Self.loadPreview(
+                        recordID: id, relativePath: path, format: format)
+                    else { return nil }
+                    return ImageEditor.thumbnailData(data: preview,
+                                                     edit: edit)
+                }.value
+                guard isCurrent(generation) else { return }
+                record.edit = edit
+                record.appliedPresetName = "أوتو ذكي"
+                record.verificationRaw = (thumbnail != nil
+                    ? PhotoItem.Verification.ok : .needsReview).rawValue
+                if let thumbnail {
+                    thumbnails[record.id] = thumbnail
+                    writeThumbnailCache(id: record.id, data: thumbnail)
+                    tally.recordSuccess()
+                } else {
+                    tally.recordFailure()
+                }
+                _ = saveContext()
+            }
+            statusMessage = tally.summary(action: "الأوتو المراجَع")
+            finishOperation(generation: generation)
+        }
+    }
+
+    /// إزالة نويز جماعية حسب ISO كل صورة على حدة (المرحلة 05):
+    /// قوة مقترحة من أيزو الصورة نفسها، وISO يُقرأ من EXIF إن
+    /// غاب من السجل، ومن لا ISO له يُتخطى ويُعدّ بصراحة.
+    /// بقية تعديلات كل صورة محفوظة — تُمس قيم النويز فقط.
+    private func applyNoiseToSelection() {
+        let generation = beginOperation()
+        let targets = selectedRecords()
+        operationTask = Task { @MainActor in
+            var tally = OperationTally()
+            for (index, record) in targets.enumerated() {
+                guard isCurrent(generation) else { return }
+                progressText = "نويز حسب ISO: \(index + 1) من \(targets.count)"
+                let id = record.id, path = record.relativePath
+                let format = record.format, knownISO = record.iso
+                let currentEdit = record.edit
+                let outcome = await Task.detached(priority: .userInitiated) { () -> (edit: EditSettings, iso: Int, thumbnail: Data?)? in
+                    let preview = Self.loadPreview(recordID: id, relativePath: path, format: format)
+                    var iso = knownISO
+                    if iso == nil {
+                        iso = PhotoExif.read(
+                            previewData: preview,
+                            originalURL: StorageLayout.absoluteURL(relativePath: path),
+                            fallbackISO: nil)?.iso
+                    }
+                    guard let suggestion = NoiseCurve.suggested(iso: iso),
+                          let iso else { return nil }
+                    let edit = NoiseCurve.applying(suggestion, to: currentEdit)
+                    let thumbnail = preview.flatMap {
+                        ImageEditor.thumbnailData(data: $0, edit: edit)
+                    }
+                    return (edit, iso, thumbnail)
+                }.value
+                guard isCurrent(generation) else { return }
+                guard let outcome else {
+                    tally.recordSkipped()
+                    continue
+                }
+                record.edit = outcome.edit
+                if record.iso == nil { record.iso = outcome.iso }
+                record.verificationRaw = (outcome.thumbnail != nil
+                    ? PhotoItem.Verification.ok : .needsReview).rawValue
+                if let thumbnail = outcome.thumbnail {
+                    thumbnails[record.id] = thumbnail
+                    writeThumbnailCache(id: record.id, data: thumbnail)
+                    tally.recordSuccess()
+                } else {
+                    tally.recordFailure()
+                }
+                _ = saveContext()
+            }
+            statusMessage = tally.summary(action: "نويز حسب ISO")
+                + " (المتخطى: ISO غير معروف)"
+            finishOperation(generation: generation)
+        }
+    }
+
+    /// لصق جماعي انتقائي (المرحلة 06): مجموعات مختارة من
+    /// وصفة منسوخة في المحرر فوق كل صورة محددة، مع إبقاء بقية
+    /// تعديلات كل صورة، ومصغرات محدثة وعدّاد صادق.
+    private func applyClipboardToSelection(groups: Set<EditGroup>) {
+        guard let source = EditClipboard.load(), !groups.isEmpty else {
+            statusMessage = "لا إعدادات منسوخة — انسخ من المحرر أولًا"
+            return
+        }
+        let generation = beginOperation()
+        let targets = selectedRecords()
+        operationTask = Task { @MainActor in
+            var tally = OperationTally()
+            for (index, record) in targets.enumerated() {
+                guard isCurrent(generation) else { return }
+                progressText = "لصق إعدادات: \(index + 1) من \(targets.count)"
+                let edit = EditClipboard.applying(groups: groups,
+                                                 from: source,
+                                                 to: record.edit)
+                let id = record.id, path = record.relativePath
+                let format = record.format
+                let thumbnail = await Task.detached(
+                    priority: .userInitiated) { () -> Data? in
+                    guard let preview = Self.loadPreview(
+                        recordID: id, relativePath: path, format: format)
+                    else { return nil }
+                    return ImageEditor.thumbnailData(data: preview,
+                                                     edit: edit)
+                }.value
+                guard isCurrent(generation) else { return }
+                record.edit = edit
+                record.verificationRaw = (thumbnail != nil
+                    ? PhotoItem.Verification.ok : .needsReview).rawValue
+                if let thumbnail {
+                    thumbnails[record.id] = thumbnail
+                    writeThumbnailCache(id: record.id, data: thumbnail)
+                    tally.recordSuccess()
+                } else {
+                    tally.recordFailure()
+                }
+                _ = saveContext()
+            }
+            statusMessage = tally.summary(action: "لصق الإعدادات")
+            finishOperation(generation: generation)
+        }
+    }
+
     private func writeThumbnailCache(id: UUID, data: Data) {
         Task.detached(priority: .background) {
             _ = try? StorageLayout.ensureDirectory(StorageLayout.thumbnailCache())
             try? data.write(to: StorageLayout.thumbnailCacheURL(photoID: id), options: [.atomic])
+        }
+    }
+
+    /// المتبقي للتصدير من المحدد: لم يُصدّر بنجاح بعد.
+    private var remainingExportCount: Int {
+        selectedRecords().filter { $0.exportedAt == nil }.count
+    }
+
+    /// «تعديل وتصدير» دفعة واحدة (المرحلة 08): وصفة القالب على
+    /// كل محدد تسلسليًا في الخلفية (ذاكرة صورة واحدة)، تقدم
+    /// وسرعة ومتبقٍ، عدّ نجاح/فشل/تخطي، إلغاء يحفظ المتبقي
+    /// للاستئناف، ووجهة محلية فقط. الواجهة لا تُحجب أبدًا.
+    private func runExport(job: ExportEngine.Job,
+                           resumeIDs: [UUID]? = nil) {
+        let targets = resumeIDs.map { ids in
+            activeRecords.filter { ids.contains($0.id) }
+        } ?? selectedRecords()
+        guard !targets.isEmpty else { return }
+        pendingExport = nil
+        let generation = beginOperation()
+        var fullJob = job
+        fullJob.sessionName = currentSession?.name ?? ""
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wasla-export-\(UUID().uuidString)",
+                                    isDirectory: true)
+        operationTask = Task { @MainActor in
+            var tally = OperationTally()
+            var urls: [URL] = []
+            var failures: [String] = []
+            var rawCount = 0
+            var previewCount = 0
+            var completedBytes: Int64 = 0
+            let startedAt = Date()
+            try? FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true)
+            for (index, record) in targets.enumerated() {
+                guard isCurrent(generation) else {
+                    // إلغاء: المتبقي محفوظ للاستئناف بنفس الإعدادات
+                    pendingExport = (fullJob,
+                                     targets[index...].map(\.id))
+                    statusMessage = "توقف التصدير — متبقٍ \(targets.count - index) صورة، استأنف من شريط الحالة"
+                    return
+                }
+                let remaining = targets.count - index
+                let speed = ExportSpeed.measure(
+                    completedItems: tally.succeeded,
+                    completedBytes: completedBytes,
+                    elapsedSeconds: Date().timeIntervalSince(startedAt))
+                progressText = "تصدير \(index + 1)/\(targets.count) — متبقٍ \(remaining)"
+                    + (speed.map { " — \($0.arabicText)" } ?? "")
+                    + ": \(record.fileName)"
+                let id = record.id, path = record.relativePath
+                let format = record.format
+                let item = photoItem(for: record, preview: nil)
+                let sequence = index + 1
+                let result = await Task.detached(
+                    priority: .userInitiated
+                ) { () -> Result<ExportEngine.Outcome, WaslaError> in
+                    var photo = item
+                    photo.previewData = Self.loadPreview(
+                        recordID: id, relativePath: path, format: format)
+                    return Result {
+                        try ExportEngine.exportOne(
+                            photo: photo, sequence: sequence,
+                            job: fullJob, directory: directory)
+                    }.mapError {
+                        ($0 as? WaslaError)
+                            ?? .exportFailed(name: photo.fileName)
+                    }
+                }.value
+                guard isCurrent(generation) else {
+                    pendingExport = (fullJob,
+                                     targets[index...].map(\.id))
+                    statusMessage = "توقف التصدير — متبقٍ \(targets.count - index) صورة، استأنف من شريط الحالة"
+                    return
+                }
+                switch result {
+                case .success(let outcome):
+                    urls.append(outcome.url)
+                    completedBytes += outcome.byteCount
+                    if outcome.path.isRaw { rawCount += 1 }
+                    else if outcome.path == .embeddedPreview
+                                || outcome.path == .previewOnly {
+                        previewCount += 1
+                    }
+                    // الوصفة المنفذة تُحفظ على السجل، والتصدير
+                    // يُعلّم ناجحًا بعد كتابة موثقة فقط
+                    record.edit = outcome.appliedEdit
+                    if let name = outcome.appliedPresetName {
+                        record.appliedPresetName = name
+                    }
+                    record.exportedAt = Date()
+                    _ = saveContext()
+                    tally.recordSuccess()
+                case .failure(let error):
+                    tally.recordFailure()
+                    failures.append(error.errorDescription
+                                    ?? record.fileName)
+                }
+            }
+            finishOperation(generation: generation)
+            var summary = tally.summary(action: "تعديل وتصدير")
+            if rawCount > 0 { summary += " — RAW أصلي: \(rawCount)" }
+            if previewCount > 0 {
+                summary += " — معاينة مدمجة فقط: \(previewCount)"
+            }
+            if let speed = ExportSpeed.measure(
+                completedItems: tally.succeeded,
+                completedBytes: completedBytes,
+                elapsedSeconds: Date().timeIntervalSince(startedAt)) {
+                summary += " — \(speed.arabicText)"
+            }
+            statusMessage = summary
+            if let first = failures.first {
+                errorMessage = failures.count > 1
+                    ? "\(first) (وفشل \(failures.count - 1) غيرها)"
+                    : first
+            }
+            guard !urls.isEmpty else { return }
+            shareURLs = urls
+            switch fullJob.template.destination {
+            case .share:
+                showShare = true
+            case .files:
+                showFilesExporter = true
+            case .photos:
+                await saveExportedToPhotos(urls: urls)
+            }
+        }
+    }
+
+    /// حفظ المجهز في ألبوم الصور بإذن إضافة فقط، وخطأ صريح
+    /// عند الرفض — لا ادعاء حفظ لم يحدث.
+    private func saveExportedToPhotos(urls: [URL]) async {
+        let status = await PHPhotoLibrary.requestAuthorization(
+            for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            errorMessage = "لا إذن لإضافة الصور إلى الألبوم. فعّله من إعدادات iOS ثم أعد التصدير، أو اختر وجهة الملفات/المشاركة."
+            return
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                for url in urls {
+                    PHAssetChangeRequest
+                        .creationRequestForAssetFromImage(atFileURL: url)
+                }
+            }
+            statusMessage = "حُفظت \(urls.count) صورة في ألبوم الصور"
+        } catch {
+            errorMessage = "تعذر الحفظ في ألبوم الصور: \(error.localizedDescription)"
         }
     }
 
@@ -1105,22 +1666,29 @@ struct MatchView: View {
         operationTask = Task { @MainActor in
             var tally = OperationTally()
             var urls: [URL] = []
+            var rawCount = 0
+            var previewCount = 0
             var firstError: WaslaError?
             for (index, record) in targets.enumerated() {
                 guard isCurrent(generation) else { return }
                 progressText = "تصدير \(index + 1) من \(targets.count): \(record.fileName)"
                 let id = record.id, path = record.relativePath, format = record.format
                 let item = photoItem(for: record, preview: nil)
-                let result = await Task.detached(priority: .userInitiated) { () -> Result<URL, WaslaError> in
+                let result = await Task.detached(priority: .userInitiated) { () -> Result<ExportService.ExportResult, WaslaError> in
                     var photo = item
                     photo.previewData = Self.loadPreview(recordID: id, relativePath: path, format: format)
-                    return Result { try ExportService.exportEdited(photo) }
+                    return Result { try ExportService.exportEditedDetailed(photo) }
                         .mapError { ($0 as? WaslaError) ?? .exportFailed(name: photo.fileName) }
                 }.value
                 guard isCurrent(generation) else { return }
                 switch result {
-                case .success(let url):
-                    urls.append(url)
+                case .success(let exported):
+                    urls.append(exported.url)
+                    if exported.path.isRaw { rawCount += 1 }
+                    else if exported.path == .embeddedPreview
+                                || exported.path == .previewOnly {
+                        previewCount += 1
+                    }
                     tally.recordSuccess()
                 case .failure(let error):
                     tally.recordFailure()
@@ -1128,7 +1696,12 @@ struct MatchView: View {
                 }
             }
             shareURLs = urls
-            statusMessage = tally.summary(action: "التصدير")
+            var summary = tally.summary(action: "التصدير")
+            if rawCount > 0 { summary += " — RAW أصلي: \(rawCount)" }
+            if previewCount > 0 {
+                summary += " — معاينة مدمجة فقط: \(previewCount)"
+            }
+            statusMessage = summary
             if let firstError { errorMessage = firstError.errorDescription }
             finishOperation(generation: generation)
             if !urls.isEmpty { showShare = true }

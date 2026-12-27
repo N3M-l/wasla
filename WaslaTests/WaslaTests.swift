@@ -93,6 +93,7 @@ final class WaslaTests: XCTestCase {
             .noPreview(name: "c.NEF"),
             .renderFailed(name: "d.ARW"),
             .unsupportedFormat(extension: "XYZ"),
+            .unsupportedRaw(name: "f.CR3", format: "CR3"),
             .exportFailed(name: "e.jpg"),
             .importFailed(reason: "سبب"),
         ]
@@ -131,8 +132,10 @@ final class WaslaTests: XCTestCase {
 
     func testExportWithoutPreviewThrows() {
         let photo = PhotoItem(fileName: "IMG_0002.CR3", format: "CR3", fileSize: 0)
+        // المرحلة 05: RAW بلا أصل وبلا معاينة رسالته صريحة عن RAW
         XCTAssertThrowsError(try ExportService.exportEdited(photo)) { error in
-            XCTAssertEqual(error as? WaslaError, .noPreview(name: "IMG_0002.CR3"))
+            XCTAssertEqual(error as? WaslaError,
+                           .unsupportedRaw(name: "IMG_0002.CR3", format: "CR3"))
         }
     }
 

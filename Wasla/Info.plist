@@ -23,7 +23,7 @@
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
-		<false/>
+		<true/>
 		<key>UISceneConfigurations</key>
 		<dict/>
 	</dict>
@@ -53,9 +53,9 @@
 	<key>CFBundleDisplayName</key>
 	<string>وَصلة</string>
 	<key>NSCameraUsageDescription</key>
-	<string>يستخدم التطبيق الكاميرا لوضع الفوتو بوث وتجربة المعاينة.</string>
+	<string>يستخدم التطبيق كاميرا الجهاز للفوتوبوث والمعاينة عند اختيارك.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>يستورد التطبيق صورك وملفات RAW للتعديل والفرز.</string>
+	<string>يستورد التطبيق صورك وملفات RAW التي تختارها للتعديل والفرز.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>يحفظ التطبيق الصور المعدّلة بكامل جودتها في مكتبة الصور.</string>
 	<key>NSLocalNetworkUsageDescription</key>
@@ -91,6 +91,13 @@
 				<string>com.adobe.raw-image</string>
 			</array>
 		</dict>
+	</array>
+	<key>UIRequiresFullScreen</key>
+	<false/>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>ar</string>
+		<string>en</string>
 	</array>
 </dict>
 </plist>
