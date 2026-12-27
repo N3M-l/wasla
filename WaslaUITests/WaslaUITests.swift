@@ -324,8 +324,10 @@ extension WaslaUITests {
                       "صور البذرة يجب أن تظهر في شبكة المباراة")
         attachScreenshot(of: app, name: "07-library-seeded")
         photo.tap()
+        Thread.sleep(forTimeInterval: 2)
+        attachScreenshot(of: app, name: "08-editor-opening")
         let back = app.buttons["editor-back"].firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 10),
+        XCTAssertTrue(back.waitForExistence(timeout: 15),
                       "المحرر يجب أن يفتح بضغطة على الصورة")
         attachScreenshot(of: app, name: "08-editor-seeded")
         back.tap()

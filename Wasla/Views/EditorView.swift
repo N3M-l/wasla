@@ -490,6 +490,10 @@ struct EditorView: View {
                     Image(uiImage: rendered)
                         .resizable()
                         .scaledToFit()
+                } else if let original {
+                    Image(uiImage: original)
+                        .resizable()
+                        .scaledToFit()
                 } else if photo.previewData == nil {
                     VStack(spacing: 10) {
                         Image(systemName: "photo.badge.exclamationmark")
@@ -849,7 +853,7 @@ struct EditorView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("نسخ التعديلات")
+        .accessibilityLabel(title)
     }
 
     /// شريط سفلي آيباد تحت المصغرات: نسخ التعديلات/لصق وعدّاد
