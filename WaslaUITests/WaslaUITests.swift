@@ -65,13 +65,26 @@ final class WaslaUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(importButton.frame.height, 40,
                                     "هدف لمس الاستيراد أصغر من الحد المريح")
 
+        // المشاركة أيقونة ظاهرة على الآيباد، وداخل قائمة الفيض
+        // على الآيفون (مكررة في شريط التحديد) حتى يبقى الفرز
+        // الذكي ظاهرًا دون فيض الشريط.
         let exportButton = app.descendants(matching: .any)["match-export"].firstMatch
-        XCTAssertTrue(exportButton.waitForExistence(timeout: 5),
-                      "أيقونة المشاركة يجب أن تظهر في الشريط العلوي")
-        // معطّلة عند غياب التحديد، لكنها ظاهرة داخل حدود الشاشة
-        XCTAssertTrue(exportButton.frame.width >= 44 && exportButton.frame.height >= 44)
-        XCTAssertLessThanOrEqual(exportButton.frame.maxX, screenMaxX(app) + 1,
-                                 "أيقونة المشاركة خارج حدود الشاشة")
+        if exportButton.waitForExistence(timeout: 2) {
+            // معطّلة عند غياب التحديد، لكنها ظاهرة داخل حدود الشاشة
+            XCTAssertTrue(exportButton.frame.width >= 44 && exportButton.frame.height >= 44)
+            XCTAssertLessThanOrEqual(exportButton.frame.maxX, screenMaxX(app) + 1,
+                                     "أيقونة المشاركة خارج حدود الشاشة")
+        } else {
+            let overflow = app.descendants(matching: .any)["match-overflow"].firstMatch
+            XCTAssertTrue(overflow.waitForExistence(timeout: 5),
+                          "قائمة الفيض يجب أن تظهر على الآيفون")
+            XCTAssertTrue(overflow.isHittable)
+            overflow.tap()
+            XCTAssertTrue(app.buttons["مشاركة المحدد"].firstMatch
+                .waitForExistence(timeout: 5),
+                          "مشاركة المحدد يجب أن توجد في قائمة الفيض")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        }
 
         // وضع التحديد يظهر شريط الأفعال السفلي (الكل/بريست/أوتو/مشاركة)
         // متى وُجدت صور؛ بلا صور يكون زر التحديد معطّلًا فلا شريط.
@@ -228,6 +241,8 @@ extension WaslaUITests {
             .firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 10),
                       "زر الفرز الذكي يجب أن يظهر في شريط المباراة")
+        XCTAssertTrue(button.isHittable,
+                      "زر الفرز الذكي يجب أن يكون داخل الشاشة قابلًا للضغط")
         XCTAssertGreaterThanOrEqual(button.frame.height, 44,
                                     "هدف لمس الفرز الذكي أصغر من 44")
         XCTAssertGreaterThanOrEqual(button.frame.width, 44,
@@ -279,8 +294,18 @@ extension WaslaUITests {
             .firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["settings-language"]
             .firstMatch.exists)
-        XCTAssertTrue(app.descendants(matching: .any)["settings-version"]
-            .firstMatch.exists)
+        // سطر الإصدار آخر قسم في النموذج: على الآيفون أسفل
+        // الشاشة ولا يوجد في الشجرة قبل التمرير إليه.
+        let version = app.descendants(matching: .any)["settings-version"]
+            .firstMatch
+        var attempts = 0
+        while !version.isHittable, attempts < 8 {
+            app.swipeUp()
+            attempts += 1
+        }
+        XCTAssertTrue(version.exists, "سطر الإصدار يجب أن يوجد")
+        XCTAssertTrue(version.isHittable,
+                      "سطر الإصدار يجب أن يظهر بعد التمرير")
     }
 }
 

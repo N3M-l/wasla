@@ -111,13 +111,20 @@ struct MatchView: View {
                     .simultaneousGesture(dragSelectionGesture(width: geo.size.width))
                 }
             }
-            if isBusy {
-                busyBar
-            } else if let statusMessage {
-                statusBar(statusMessage)
-            }
-            if isSelecting || !selection.isEmpty {
-                selectionBar
+        }
+        // شريط التحديد في منطقة آمنة سفلية: داخل VStack كانت
+        // الشبكة تأخذ كامل الارتفاع على الآيفون فيُدفع الشريط
+        // أسفل الشاشة ولا يظهر رغم تفعيل وضع التحديد.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if isBusy {
+                    busyBar
+                } else if let statusMessage {
+                    statusBar(statusMessage)
+                }
+                if isSelecting || !selection.isEmpty {
+                    selectionBar
+                }
             }
         }
         .waslaScreen()
@@ -315,21 +322,23 @@ struct MatchView: View {
                 toggleSelecting()
             }
             .accessibilityIdentifier("match-select")
-            WaslaIconButton(icon: "square.and.arrow.up", label: "مشاركة المحدد",
-                            isDisabled: selection.isEmpty || isBusy) {
-                exportSelection()
-            }
-            .accessibilityIdentifier("match-export")
             // على الآيفون يفيض الشريط بستة أزرار 44 مع قائمة الجلسة
-            // فيُقصّ طرفاه وتضيع ضغطات الأزرار؛ الفرز الذكي ينتقل
-            // لقائمة الفيض هناك ويبقى زرًا ظاهرًا على الآيباد.
+            // فيُقصّ طرفاه. الفرز الذكي يبقى ظاهرًا (فعل ميداني
+            // أساسي)، والمشاركة تنتقل لقائمة الفيض هناك لأنها
+            // مكررة أصلًا في شريط التحديد السفلي.
             if !isCompact {
-                WaslaIconButton(icon: "sparkles", label: "فرز ذكي",
-                                isDisabled: activeRecords.isEmpty || isBusy) {
-                    showSmartSort = true
+                WaslaIconButton(icon: "square.and.arrow.up",
+                                label: "مشاركة المحدد",
+                                isDisabled: selection.isEmpty || isBusy) {
+                    exportSelection()
                 }
-                .accessibilityIdentifier("match-smart-sort")
+                .accessibilityIdentifier("match-export")
             }
+            WaslaIconButton(icon: "sparkles", label: "فرز ذكي",
+                            isDisabled: activeRecords.isEmpty || isBusy) {
+                showSmartSort = true
+            }
+            .accessibilityIdentifier("match-smart-sort")
             overflowMenu
         }
         .padding(.horizontal, 8)
@@ -467,10 +476,11 @@ struct MatchView: View {
     private var overflowMenu: some View {
         Menu {
             if isCompact {
-                Button { showSmartSort = true } label: {
-                    Label("فرز ذكي", systemImage: "sparkles")
+                Button { exportSelection() } label: {
+                    Label("مشاركة المحدد", systemImage: "square.and.arrow.up")
                 }
-                .disabled(activeRecords.isEmpty || isBusy)
+                .disabled(selection.isEmpty || isBusy)
+                .accessibilityIdentifier("match-export")
             }
             if currentSession?.externalFolderName != nil {
                 Button { rescanExternalFolder() } label: {
