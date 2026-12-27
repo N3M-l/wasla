@@ -22,7 +22,7 @@ struct SmartSortView: View {
     /// حفظ تحليل في سجل الصورة.
     let onSaveAnalysis: (UUID, SmartAnalysis) -> Void
     /// تطبيق أوتو مراجَع على صور مختارة صراحة.
-    let onApplyAuto: [(UUID, EditSettings)] -> Void
+    let onApplyAuto: ([(UUID, EditSettings)]) -> Void
     /// تحديد أفضل اللقطات المرشحة في شبكة المكتبة.
     let onSelectBest: ([UUID]) -> Void
 
