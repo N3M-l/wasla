@@ -319,13 +319,12 @@ extension WaslaUITests {
         let app = XCUIApplication()
         app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo"]
         app.launch()
-        let photo = app.descendants(matching: .any)["match-photo-SEED0001.jpg"]
-            .firstMatch
+        let photo = app.buttons["match-photo-SEED0001.jpg"].firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 15),
                       "صور البذرة يجب أن تظهر في شبكة المباراة")
         attachScreenshot(of: app, name: "07-library-seeded")
         photo.tap()
-        let back = app.descendants(matching: .any)["editor-back"].firstMatch
+        let back = app.buttons["editor-back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 10),
                       "المحرر يجب أن يفتح بضغطة على الصورة")
         attachScreenshot(of: app, name: "08-editor-seeded")
@@ -387,8 +386,7 @@ extension WaslaUITests {
         let app = XCUIApplication()
         app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo"]
         app.launch()
-        let photo = app.descendants(matching: .any)["match-photo-SEED0001.jpg"]
-            .firstMatch
+        let photo = app.buttons["match-photo-SEED0001.jpg"].firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 15))
         app.buttons["section-camera"].firstMatch.tap()
         XCTAssertTrue(app.descendants(matching: .any)["camera-status"]

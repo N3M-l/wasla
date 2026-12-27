@@ -525,6 +525,8 @@ enum PresetStore {
         "colorNoiseReduction", "noiseDetail", "noiseMode",
         "texture", "vignette", "hsl", "grading", "curvePoints", "crop",
         "lensCorrection", "chromaticAberration",
+        "maskEnabled", "maskInverted", "maskExposure", "maskShadows",
+        "maskClarity", "maskBackgroundNoise",
     ]
 
     private static func validatePresetObject(_ object: [String: Any]) throws {
@@ -633,10 +635,10 @@ enum PresetStore {
                     throw WaslaError.importFailed(
                         reason: "قيمة noiseMode غير معروفة.")
                 }
-            case "lensCorrection":
+            case "lensCorrection", "maskEnabled", "maskInverted":
                 guard isBool(value) else {
                     throw WaslaError.importFailed(
-                        reason: "قيمة lensCorrection ليست منطقية.")
+                        reason: "قيمة \(key) ليست منطقية.")
                 }
             default:
                 guard number(value) != nil else {

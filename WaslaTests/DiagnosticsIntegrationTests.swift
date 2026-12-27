@@ -127,7 +127,9 @@ final class DiagnosticsIntegrationTests: XCTestCase {
 
     private func jpegData() -> Data {
         let size = CGSize(width: 640, height: 480)
-        let image = UIGraphicsImageRenderer(size: size).image { context in
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
             UIColor.systemGreen.setFill()
             context.fill(CGRect(origin: .zero, size: size))
         }

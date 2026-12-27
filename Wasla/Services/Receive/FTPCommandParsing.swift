@@ -54,7 +54,9 @@ enum FTPCommandParser {
     /// تحليل سطر واحد بلا CRLF (يُحتمل وجودها فيُزال).
     static func parse(line rawLine: String) -> Result<FTPCommand, FTPCommandParseError> {
         var line = rawLine
-        while line.hasSuffix("\r") || line.hasSuffix("\n") {
+        // CRLF عنقود حرفي واحد في Swift، فيُزال كوحدة قبل المفرد.
+        while line.hasSuffix("\r\n") || line.hasSuffix("\r")
+                || line.hasSuffix("\n") {
             line.removeLast()
         }
         guard line.utf8.count <= maxLineBytes else { return .failure(.lineTooLong) }

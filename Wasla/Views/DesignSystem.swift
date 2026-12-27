@@ -134,7 +134,7 @@ struct WaslaPrimaryButton: View {
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 16)
-            .frame(minHeight: 38)
+            .frame(minHeight: 44)
             .background(WaslaTheme.accent,
                         in: RoundedRectangle(cornerRadius: 9))
             .contentShape(Rectangle())

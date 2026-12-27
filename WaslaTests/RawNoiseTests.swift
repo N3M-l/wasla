@@ -190,7 +190,9 @@ final class RawNoiseTests: XCTestCase {
 
     private func makeJPEGData(width: Int, height: Int) throws -> Data {
         let size = CGSize(width: width, height: height)
-        let renderer = UIGraphicsImageRenderer(size: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let image = renderer.image { context in
             UIColor(red: 0.2, green: 0.5, blue: 0.3, alpha: 1).setFill()
             context.fill(CGRect(origin: .zero, size: size))

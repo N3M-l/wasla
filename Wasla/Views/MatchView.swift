@@ -698,6 +698,7 @@ struct MatchView: View {
         let isSelected = selection.contains(record.id)
         return cellBody(record, isSelected: isSelected)
             .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("match-photo-\(record.fileName)")
             .accessibilityLabel(cellAccessibilityLabel(record, isSelected: isSelected))
             .accessibilityHint(isSelecting
