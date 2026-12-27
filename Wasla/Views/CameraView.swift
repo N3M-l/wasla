@@ -77,7 +77,7 @@ struct CameraView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(engine.connected?.displayName ?? "غير متصلة")
                         .font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text("المحرك منفذ بروتوكوليًا — يحتاج اختبار جهاز قبل ادعاء دعم أي طراز")
+                    Text("يحتاج اختبار جهاز قبل ادعاء الدعم")
                         .font(.caption).foregroundStyle(WaslaTheme.textSecondary)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
