@@ -67,7 +67,7 @@ final class WaslaUITests: XCTestCase {
                       "أيقونة المشاركة يجب أن تظهر في الشريط العلوي")
         // معطّلة عند غياب التحديد، لكنها ظاهرة داخل حدود الشاشة
         XCTAssertTrue(exportButton.frame.width >= 44 && exportButton.frame.height >= 44)
-        XCTAssertLessThanOrEqual(exportButton.frame.maxX, app.frame.maxX + 1,
+        XCTAssertLessThanOrEqual(exportButton.frame.maxX, screenMaxX(app) + 1,
                                  "أيقونة المشاركة خارج حدود الشاشة")
 
         // وضع التحديد يظهر شريط الأفعال السفلي (الكل/بريست/أوتو/مشاركة)
@@ -104,11 +104,20 @@ final class WaslaUITests: XCTestCase {
         assertCameraScreen(app)
     }
 
+    /// حد الشاشة الفعلي من النافذة: إطار عنصر التطبيق نفسه قد
+    /// يكون أضيق من النافذة في المحاكي (320 مقابل 402) فيعطي
+    /// فشلًا كاذبًا لعناصر داخل الشاشة فعلًا.
+    private func screenMaxX(_ app: XCUIApplication) -> CGFloat {
+        let window = app.windows.firstMatch
+        return window.exists ? max(window.frame.maxX, app.frame.maxX)
+                             : app.frame.maxX
+    }
+
     private func assertCameraScreen(_ app: XCUIApplication) {
         let status = app.descendants(matching: .any)["camera-status"].firstMatch
         XCTAssertTrue(status.waitForExistence(timeout: 5),
                       "حالة الربط يجب أن تظهر في شاشة الكاميرا")
-        XCTAssertLessThanOrEqual(status.frame.maxX, app.frame.maxX + 1,
+        XCTAssertLessThanOrEqual(status.frame.maxX, screenMaxX(app) + 1,
                                  "حالة الربط خارج حدود الشاشة")
         let addButton = app.buttons["camera-add"].firstMatch
         // قد يحتاج تمريرًا للوصول لقسم المحفوظة
