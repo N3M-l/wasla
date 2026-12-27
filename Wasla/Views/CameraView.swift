@@ -71,19 +71,16 @@ struct CameraView: View {
 
     private var statusSection: some View {
         Section("حالة الربط") {
-            HStack(spacing: 10) {
-                Image(systemName: engine.isConnected ? "camera.fill" : "camera")
-                    .foregroundStyle(engine.isConnected ? .green : .secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(engine.connected?.displayName ?? "غير متصلة")
-                        .font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text("يحتاج اختبار جهاز قبل ادعاء الدعم")
-                        .font(.caption).foregroundStyle(WaslaTheme.textSecondary)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 3) {
+                Label(engine.connected?.displayName ?? "غير متصلة",
+                      systemImage: engine.isConnected ? "camera.fill" : "camera")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(engine.isConnected ? .green : .primary)
+                    .lineLimit(1)
+                Text("يحتاج اختبار جهاز قبل ادعاء الدعم")
+                    .font(.caption)
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .lineLimit(2)
                 if engine.isBusy {
                     ProgressView()
                 }
