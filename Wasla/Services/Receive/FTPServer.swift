@@ -136,13 +136,26 @@ enum FTPServerError: LocalizedError, Equatable, Sendable {
 final class FTPServer: @unchecked Sendable {
     private let configuration: FTPServerConfiguration
     private let onEvent: @Sendable (FTPServerEvent) -> Void
-    private let queue = DispatchQueue(label: "wasla.ftp-server")
+    // أولوية مرتفعة: بدء الاستماع وردود التحكم لا تنتظر خلف
+    // أعمال خلفية ثقيلة (رسم/تصدير) على جهاز مشغول.
+    private let queue = DispatchQueue(label: "wasla.ftp-server",
+                                      qos: .userInitiated)
     private let queueKey = DispatchSpecificKey<Bool>()
 
     // كل ما يلي يُلمس على queue فقط، عدا علمي الحالة المحميين بقفل
     // لأن الواجهة تقرأهما من أي خيط.
     private var listener: NWListener?
     private var sessions: [UUID: Session] = [:]
+    /// جيل التشغيل الحالي: أحداث مستمع أُلغي/استُبدل تُهمل،
+    /// فلا started متأخر بعد إيقاف ولا فشل من تشغيل سابق.
+    private var generation = 0
+    private var startedEmitted = false
+    private var waitingNoticeEmitted = false
+    /// كلب حراسة البدء: مستمع يبقى waiting (إذن شبكة محلية
+    /// معلّق/لا مسار) لا يعلّق المستدعي للأبد؛ إما started
+    /// أو failed صريح خلال المهلة.
+    private var startWatchdog: DispatchWorkItem?
+    private static let startTimeoutSeconds: TimeInterval = 15
     private let stateLock = NSLock()
     private var runningFlag = false
     private var listeningPortValue: UInt16?
@@ -186,17 +199,49 @@ final class FTPServer: @unchecked Sendable {
         } catch {
             throw FTPServerError.listenerCreationFailed(error.localizedDescription)
         }
-        setRunning(true, port: nil)
-        queue.async { [weak self] in
+        // تثبيت المعالجات والبدء متزامنًا على طابور الخادم:
+        // لا فجوة جدولة بين start() وتركيب المستمع يضيع فيها
+        // حدث جاهزية أو يسبقها إيقاف فيترك مستمعًا يتيمًا يعمل
+        // بعد stopped. من داخل معالج حدث (على الطابور نفسه)
+        // يُنفَّذ مباشرة بلا queue.sync حتى لا جمود ذاتي.
+        let install = { [weak self] () throws -> Void in
             guard let self else { return }
+            guard self.listener == nil else {
+                throw FTPServerError.alreadyRunning
+            }
+            self.generation += 1
+            let gen = self.generation
+            self.startedEmitted = false
+            self.waitingNoticeEmitted = false
             self.listener = newListener
             newListener.stateUpdateHandler = { [weak self] state in
-                self?.handleListenerState(state)
+                self?.handleListenerState(state, generation: gen)
             }
             newListener.newConnectionHandler = { [weak self] connection in
-                self?.acceptControlConnection(connection)
+                guard let self, gen == self.generation else {
+                    connection.cancel()
+                    return
+                }
+                self.acceptControlConnection(connection)
             }
+            self.setRunning(true, port: nil)
             newListener.start(queue: self.queue)
+            let watchdog = DispatchWorkItem { [weak self] in
+                guard let self, gen == self.generation,
+                      !self.startedEmitted else { return }
+                self.teardown(emitStopped: false)
+                self.onEvent(.failed(message:
+                    "لم يبدأ خادم الاستقبال الاستماع على المنفذ \(self.configuration.port) خلال \(Int(Self.startTimeoutSeconds)) ثانية. تأكد من إذن الشبكة المحلية في إعدادات iOS ومن أن المنفذ غير مشغول، ثم أعد التشغيل."))
+            }
+            self.startWatchdog = watchdog
+            self.queue.asyncAfter(
+                deadline: .now() + Self.startTimeoutSeconds,
+                execute: watchdog)
+        }
+        if DispatchQueue.getSpecific(key: queueKey) == true {
+            try install()
+        } else {
+            try queue.sync(execute: install)
         }
     }
 
@@ -212,13 +257,27 @@ final class FTPServer: @unchecked Sendable {
 
     // MARK: - دورة حياة المستمع
 
-    private func handleListenerState(_ state: NWListener.State) {
+    private func handleListenerState(_ state: NWListener.State,
+                                     generation gen: Int) {
+        // حدث من مستمع تشغيل سابق أُلغي: يُهمل كليًا.
+        guard gen == generation, listener != nil else { return }
         switch state {
         case .ready:
+            // started مرة واحدة لكل تشغيل مهما تكررت الجاهزية
+            // (waiting ثم ready ثم ready).
+            guard !startedEmitted else { return }
+            startedEmitted = true
+            startWatchdog?.cancel()
+            startWatchdog = nil
             let port = listener?.port?.rawValue ?? configuration.port
             setRunning(true, port: port)
             onEvent(.started(port: port))
         case .waiting(let error):
+            // تنبيه واحد لكل تشغيل: waiting قد تتكرر مع كل
+            // تغير مسار شبكة، وإغراق الواجهة بها لا يفيد؛
+            // وكلب الحراسة يحوّل الانتظار الطويل لفشل صريح.
+            guard !waitingNoticeEmitted else { return }
+            waitingNoticeEmitted = true
             onEvent(.notice(message:
                 "خادم الاستقبال بانتظار الشبكة: \(error.localizedDescription). تأكد من إذن الشبكة المحلية في إعدادات iOS."))
         case .failed(let error):
@@ -234,6 +293,11 @@ final class FTPServer: @unchecked Sendable {
 
     private func teardown(emitStopped: Bool) {
         let wasRunning = isRunning
+        generation += 1
+        startWatchdog?.cancel()
+        startWatchdog = nil
+        startedEmitted = false
+        waitingNoticeEmitted = false
         listener?.stateUpdateHandler = nil
         listener?.newConnectionHandler = nil
         listener?.cancel()
@@ -263,6 +327,7 @@ final class FTPServer: @unchecked Sendable {
         var state = FTPSessionState()
         var buffer = Data()
         var passiveListener: NWListener?
+        var passiveWatchdog: DispatchWorkItem?
         var dataConnection: NWConnection?
         var store: StoreContext?
         var inactivityTimer: DispatchWorkItem?
@@ -439,6 +504,8 @@ final class FTPServer: @unchecked Sendable {
                   session.passiveListener === passive else { return }
             switch state {
             case .ready:
+                session.passiveWatchdog?.cancel()
+                session.passiveWatchdog = nil
                 guard let port = passive.port?.rawValue else {
                     self.failPassiveListener(session)
                     return
@@ -474,6 +541,16 @@ final class FTPServer: @unchecked Sendable {
             self?.acceptDataConnection(sessionID: sessionID, connection: connection)
         }
         passive.start(queue: queue)
+        // مستمع سلبي يبقى waiting لا يترك الكاميرا تنتظر رد
+        // EPSV/PASV حتى مهلة الخمول: فشل صريح بـ 425 خلال 5 ثوانٍ.
+        let watchdog = DispatchWorkItem { [weak self] in
+            guard let self, let session = self.sessions[sessionID],
+                  session.passiveListener === passive,
+                  passive.state != .ready else { return }
+            self.failPassiveListener(session)
+        }
+        session.passiveWatchdog = watchdog
+        queue.asyncAfter(deadline: .now() + 5, execute: watchdog)
     }
 
     private func failPassiveListener(_ session: Session) {
@@ -495,6 +572,8 @@ final class FTPServer: @unchecked Sendable {
         }
         session.dataConnection = connection
         // مستمع سلبي واحد واتصال بيانات واحد: أغلق الباب بعد القبول.
+        session.passiveWatchdog?.cancel()
+        session.passiveWatchdog = nil
         session.passiveListener?.cancel()
         session.passiveListener = nil
         let controlHost = Self.endpointHost(session.control.currentPath?.remoteEndpoint)
@@ -540,6 +619,8 @@ final class FTPServer: @unchecked Sendable {
     private func cancelPassiveChannel(_ session: Session) {
         session.passiveListener?.stateUpdateHandler = nil
         session.passiveListener?.newConnectionHandler = nil
+        session.passiveWatchdog?.cancel()
+        session.passiveWatchdog = nil
         session.passiveListener?.cancel()
         session.passiveListener = nil
         if session.store == nil {
@@ -677,6 +758,8 @@ final class FTPServer: @unchecked Sendable {
         session.state.hasPassiveListener = false
         session.dataConnection?.cancel()
         session.dataConnection = nil
+        session.passiveWatchdog?.cancel()
+        session.passiveWatchdog = nil
         session.passiveListener?.cancel()
         session.passiveListener = nil
         resetInactivityTimer(session)
@@ -695,6 +778,8 @@ final class FTPServer: @unchecked Sendable {
             try? FileManager.default.removeItem(at: store.temporaryURL)
             session.store = nil
         }
+        session.passiveWatchdog?.cancel()
+        session.passiveWatchdog = nil
         session.passiveListener?.cancel()
         session.passiveListener = nil
         session.dataConnection?.cancel()

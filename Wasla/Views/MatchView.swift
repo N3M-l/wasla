@@ -25,9 +25,6 @@ struct MatchView: View {
     @State private var isSelecting = false
     @State private var thumbnails: [UUID: Data] = [:]
     @State private var editingPhoto: PhotoItem?
-    /// آخر نسخة معروفة من صورة المحرر: الحفظ عند الإغلاق يعتمد
-    /// عليها إن صُفّر editingPhoto قبل onDisappear.
-    @State private var lastEditingPhoto: PhotoItem?
     @State private var shareURLs: [URL] = []
     @State private var showShare = false
     @State private var statusMessage: String?
@@ -154,19 +151,15 @@ struct MatchView: View {
                 errorMessage = WaslaError.importFailed(reason: error.localizedDescription).errorDescription
             }
         }
-        .sheet(isPresented: Binding(
-            get: { editingPhoto != nil },
-            set: { if !$0 { editingPhoto = nil } }
-        )) {
-            if let photo = editingPhoto {
+        // ورقة بعنصر لا بربط isPresented يدوي: المحرر يملك حالة
+        // صورته داخليًا ويحفظ عند اختفائه، فلا تُكتب حالة هذه
+        // الشاشة مع كل تعديل ولا يُعاد بناء محتوى الورقة أثناء
+        // العرض — كان الربط السابق (isPresented مخصص + if let +
+        // Binding يكتب حالتين) يعيد تقييم جسم الشاشة والورقة مع
+        // كل كتابة من المحرر.
+        .sheet(item: $editingPhoto) { photo in
             EditorView(
-                photo: Binding(
-                    get: { editingPhoto ?? photo },
-                    set: {
-                        editingPhoto = $0
-                        lastEditingPhoto = $0
-                    }
-                ),
+                photo: photo,
                 filmstrip: activeRecords.map { record in
                     EditorFilmstripItem(id: record.id,
                                         fileName: record.fileName,
@@ -177,8 +170,6 @@ struct MatchView: View {
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.hidden)
-            .onDisappear { persistEditedPhoto() }
-            }
         }
         .sheet(isPresented: $showShare) { ShareSheet(items: shareURLs) }
         .sheet(isPresented: $showExportSheet) {
@@ -1164,7 +1155,11 @@ struct MatchView: View {
             }
             return result
         }.value
-        for (id, data) in loaded { thumbnails[id] = data }
+        // إسناد واحد مدمج بدل كتابة لكل مصغرة: كل كتابة في قاموس
+        // الحالة تعيد تقييم جسم الشاشة ومحتوى أي ورقة معروضة.
+        if !loaded.isEmpty {
+            thumbnails.merge(loaded) { _, new in new }
+        }
     }
 
     /// تحميل معاينة صورة من كاش القرص، أو إعادة استخراجها من الأصل المنسوخ.
@@ -1223,15 +1218,8 @@ struct MatchView: View {
                 errorMessage = WaslaError.noPreview(name: record.fileName).errorDescription
                 return
             }
-            let item = photoItem(for: record, preview: preview)
-            editingPhoto = item
-            lastEditingPhoto = item
+            editingPhoto = photoItem(for: record, preview: preview)
         }
-    }
-
-    private func persistEditedPhoto() {
-        guard let edited = editingPhoto ?? lastEditingPhoto else { return }
-        persist(edited)
     }
 
     /// حفظ تعديل صورة واحدة في سجلها وتجديد مصغرتها — عند إغلاق

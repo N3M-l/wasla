@@ -68,7 +68,11 @@ struct HistogramData: Equatable, Sendable {
 /// منفذة بعد فلا تظهر إطلاقًا؛ الظاهر فقط ما يعمل فعلًا الآن
 /// (تعديل/فلاتر/نسخ-لصق/تقييم). الهيكل يستوعب الباقي لاحقًا.
 struct EditorView: View {
-    @Binding var photo: PhotoItem
+    /// المحرر يملك صورة العمل: كل تعديل حالة داخلية، والحفظ
+    /// للشاشة الأم عند التبديل والاختفاء فقط عبر persistPhoto.
+    /// ربطها بحالة الشاشة الأم كان يعيد تقييم جسمها ومحتوى
+    /// الورقة مع كل كتابة تعديل.
+    @State private var photo: PhotoItem
     /// صور الجلسة الحالية لشريط المصغرات، بترتيب الشبكة نفسه.
     let filmstrip: [EditorFilmstripItem]
     /// تحميل صورة أخرى من الجلسة بمعاينتها عند تبديل المصغرة.
@@ -118,11 +122,11 @@ struct EditorView: View {
     @State private var pendingAuto: SmartAnalysis?
     @State private var showAutoReview = false
 
-    init(photo: Binding<PhotoItem>,
+    init(photo: PhotoItem,
          filmstrip: [EditorFilmstripItem] = [],
          loadPhoto: @escaping (UUID) async -> PhotoItem? = { _ in nil },
          persistPhoto: @escaping (PhotoItem) -> Void = { _ in }) {
-        _photo = photo
+        _photo = State(initialValue: photo)
         self.filmstrip = filmstrip
         self.loadPhoto = loadPhoto
         self.persistPhoto = persistPhoto
@@ -224,6 +228,9 @@ struct EditorView: View {
         .onDisappear {
             renderTask?.cancel()
             autoTask?.cancel()
+            // «تم» والمسح للإغلاق على السواء: آخر حالة تعديل
+            // تُحفظ هنا مباشرة، لا عبر نسخة عند الشاشة الأم.
+            persistPhoto(photo)
         }
         .sheet(isPresented: $showShare) { ShareSheet(items: shareURLs) }
         .alert("حفظ بريست", isPresented: $showSavePreset) {
@@ -506,7 +513,16 @@ struct EditorView: View {
                     .foregroundStyle(WaslaTheme.textSecondary)
                     .padding(24)
                 } else {
-                    ProgressView()
+                    // عنصر ثابت لا مؤشر دوران: الدوران اللانهائي
+                    // حركة متكررة تمنع خمول الواجهة (واختباراتها)
+                    // ما دام ظاهرًا، والتجهيز هنا لحظي أصلًا.
+                    VStack(spacing: 10) {
+                        Image(systemName: "photo")
+                            .font(.system(size: 36, weight: .light))
+                        Text("جارٍ تجهيز المعاينة…")
+                            .font(.caption)
+                    }
+                    .foregroundStyle(WaslaTheme.textSecondary)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -578,7 +594,9 @@ struct EditorView: View {
                     .padding(.bottom, 12)
             }
             if isSwitching {
-                ProgressView()
+                Label("جارٍ تحميل الصورة…", systemImage: "photo")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
                     .padding(12)
                     .background(.black.opacity(0.55),
                                 in: RoundedRectangle(cornerRadius: 10))
@@ -663,7 +681,12 @@ struct EditorView: View {
             .background(WaslaTheme.background)
             .accessibilityIdentifier("editor-filmstrip")
             .onAppear {
-                proxy.scrollTo(photo.id, anchor: .center)
+                // بعد أول تخطيط لا أثناء حركة عرض الورقة: تمرير
+                // قائمة كسولة قبل استقرار مقاسها يعيد التخطيط
+                // والتحقيق في الخلايا أثناء العرض نفسه.
+                DispatchQueue.main.async {
+                    proxy.scrollTo(photo.id, anchor: .center)
+                }
             }
             .onChange(of: photo.id) {
                 withAnimation { proxy.scrollTo(photo.id, anchor: .center) }
@@ -1820,6 +1843,28 @@ struct EditorView: View {
         }
         let edit = photo.edit
         let name = photo.fileName
+        if edit.isNeutral, original != nil {
+            // وصفة محايدة: ناتج محرك التعديل هو الأصل نفسه
+            // بايتًا ببايت (كل طبقاته محروسة بصفر/تعطيل)، فلا
+            // رسم Core Image عند الفتح أصلًا؛ الهيستوغرام وحده
+            // يُحسب في الخلفية من الأصل المعروض.
+            if let original {
+                rendered = original
+            }
+            renderTask = Task { @MainActor in
+                let result = await Task.detached(priority: .utility) {
+                    () -> HistogramData in
+                    guard let image = UIImage(data: data) else {
+                        return HistogramData()
+                    }
+                    return Self.histogram(from: image)
+                }.value
+                guard !Task.isCancelled,
+                      generation == renderGeneration else { return }
+                histogram = result
+            }
+            return
+        }
         renderTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 80_000_000)
             guard !Task.isCancelled, generation == renderGeneration
