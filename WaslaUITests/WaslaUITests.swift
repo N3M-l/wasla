@@ -122,8 +122,11 @@ final class WaslaUITests: XCTestCase {
         let addButton = app.buttons["camera-add"].firstMatch
         // قد يحتاج تمريرًا للوصول لقسم المحفوظة
         var attempts = 0
-        while !addButton.isHittable, attempts < 6 {
-            app.swipeUp()
+        while !addButton.isHittable, attempts < 14 {
+            // تمرير داخل منطقة القائمة لا على الشريط السفلي
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            start.press(forDuration: 0.05, thenDragTo: end)
             attempts += 1
         }
         XCTAssertTrue(addButton.exists, "زر إضافة كاميرا يجب أن يوجد")
