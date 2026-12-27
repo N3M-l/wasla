@@ -34,7 +34,8 @@ jobs:
           for KIND in iPad iPhone; do
             SIM=$(xcrun simctl list devices available | grep -E "$KIND" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
             echo "Simulator ($KIND): $SIM"
-            xcodebuild test -project Wasla.xcodeproj -scheme Wasla \
+            rm -rf "TestResults-$KIND.xcresult"
+          xcodebuild test -project Wasla.xcodeproj -scheme Wasla -resultBundlePath "TestResults-$KIND.xcresult" \
               -destination "platform=iOS Simulator,id=$SIM" \
               CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
               2>&1 | tee -a build.log
@@ -93,6 +94,21 @@ jobs:
             echo failure > /tmp/out/status.txt
           fi
           tail -c 300000 build.log > /tmp/out/build-log.txt 2>/dev/null || echo "no log" > /tmp/out/build-log.txt
+          mkdir -p /tmp/out/screenshots
+          for KIND in iPad iPhone; do
+            if [ -d "TestResults-$KIND.xcresult" ]; then
+              xcrun xcresulttool export attachments \
+                --path "TestResults-$KIND.xcresult" \
+                --output-path "/tmp/att-$KIND" || true
+              for f in /tmp/att-$KIND/*.png; do
+                [ -f "$f" ] || continue
+                base64 -i "$f" | tr -d '\n' \
+                  > "/tmp/out/screenshots/$KIND-$(basename "$f").b64"
+              done
+              cp /tmp/att-$KIND/manifest.json \
+                "/tmp/out/screenshots/$KIND-manifest.json" 2>/dev/null || true
+            fi
+          done
           cd /tmp/out
           git init -q -b ipa-artifact
           git config user.name "github-actions[bot]"
