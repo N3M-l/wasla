@@ -532,7 +532,6 @@ struct EditorView: View {
                     onDoubleTap: { showOriginal.toggle() },
                     onSqueeze: { panelsHidden.toggle() })
             }
-            .hoverEffect(.highlight)
 
             VStack {
                 HStack {
@@ -2112,10 +2111,6 @@ private struct EditorFilmstripBar: View {
     let isSwitching: Bool
     let onSelect: (EditorFilmstripItem) -> Void
 
-    /// معرّف المصغرة المتمركزة حاليًا؛ يبدأ بالصورة المفتوحة
-    /// فيظهر الشريط عليها من أول تخطيط دون استدعاء تمرير.
-    @State private var scrolledID: UUID?
-
     init(items: [EditorFilmstripItem], currentID: UUID,
          thumbSize: CGFloat, isSwitching: Bool,
          onSelect: @escaping (EditorFilmstripItem) -> Void) {
@@ -2124,7 +2119,6 @@ private struct EditorFilmstripBar: View {
         self.thumbSize = thumbSize
         self.isSwitching = isSwitching
         self.onSelect = onSelect
-        _scrolledID = State(initialValue: currentID)
     }
 
     var body: some View {
@@ -2134,20 +2128,12 @@ private struct EditorFilmstripBar: View {
                     cell(item)
                 }
             }
-            .scrollTargetLayout()
         }
         .contentMargins(.horizontal, 10, for: .scrollContent)
         .contentMargins(.vertical, 8, for: .scrollContent)
-        .scrollPosition(id: $scrolledID, anchor: .center)
         .background(WaslaTheme.background)
         .accessibilityIdentifier("editor-filmstrip")
         .frame(height: thumbSize + 16)
-        .onChange(of: currentID) { _, newID in
-            // تبديل الصورة بنقر مصغرة أو سحب الصورة يوسّط
-            // الحالية بحركة؛ تمرير المستخدم اليدوي لا يمر هنا
-            // لأنه لا يغيّر currentID.
-            withAnimation { scrolledID = newID }
-        }
     }
 
     private func cell(_ item: EditorFilmstripItem) -> some View {
