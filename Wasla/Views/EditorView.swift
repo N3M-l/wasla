@@ -668,66 +668,12 @@ struct EditorView: View {
     /// مصغرات صور الجلسة الحالية، الحالية بإطار أحمر، والضغط
     /// يحفظ تعديل الحالية ثم يبدّل إليها.
     private func filmstripBar(thumbSize: CGFloat) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 6) {
-                    ForEach(filmstripItems) { item in
-                        filmstripCell(item, size: thumbSize)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-            }
-            .background(WaslaTheme.background)
-            .accessibilityIdentifier("editor-filmstrip")
-            .onAppear {
-                // بعد أول تخطيط لا أثناء حركة عرض الورقة: تمرير
-                // قائمة كسولة قبل استقرار مقاسها يعيد التخطيط
-                // والتحقيق في الخلايا أثناء العرض نفسه.
-                DispatchQueue.main.async {
-                    proxy.scrollTo(photo.id, anchor: .center)
-                }
-            }
-            .onChange(of: photo.id) {
-                withAnimation { proxy.scrollTo(photo.id, anchor: .center) }
-            }
-        }
-        .frame(height: thumbSize + 16)
-    }
-
-    private func filmstripCell(_ item: EditorFilmstripItem,
-                               size: CGFloat) -> some View {
-        let isCurrent = item.id == photo.id
-        return Button {
+        EditorFilmstripBar(items: filmstripItems,
+                           currentID: photo.id,
+                           thumbSize: thumbSize,
+                           isSwitching: isSwitching) { item in
             switchPhoto(to: item)
-        } label: {
-            ZStack {
-                WaslaTheme.panelElevated
-                if let data = item.thumbnailData,
-                   let image = UIImage(data: data) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    Image(systemName: "photo")
-                        .font(.system(size: 16, weight: .light))
-                        .foregroundStyle(WaslaTheme.textSecondary)
-                }
-            }
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(isCurrent ? WaslaTheme.accent
-                                            : WaslaTheme.hairline,
-                                  lineWidth: isCurrent ? 2.5 : 1))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(isSwitching)
-        .accessibilityLabel(item.fileName
-                            + (isCurrent ? " — الصورة الحالية" : ""))
-        .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 
     // MARK: - شريطا الأدوات والنسخ/اللصق
@@ -2139,6 +2085,103 @@ struct EditorView: View {
             performChange { photo.edit.crop = crop }
             tool = .crop
         }
+    }
+}
+
+/// شريط مصغرات المحرر كمكوّن مستقل: موضع تمريره حالة داخلية
+/// فلا يعيد تمريره تقييم جسم المحرر كله، ولا يعيد تقييم المحرر
+/// بناء خلاياه إلا عند تغير الصور أو الحالية فعلًا.
+///
+/// الموضع معلن لا إلزامي: كان الشريط يستدعي
+/// ‎proxy.scrollTo(currentID, anchor: .center)‎ عند الظهور وعند
+/// كل تبديل، على ‎LazyHStack‎ أعرض من الشاشة (18 مصغرة فأكثر).
+/// التمرير الإلزامي لقائمة كسولة يتطلب تحقيق خلايا خارج الشاشة
+/// وإعادة تقدير عرض المحتوى، فيتحرك موضع الهدف فيُعاد التمرير
+/// والتخطيط بلا نهاية على الخيط الرئيسي — تعليق فتح المحرر في
+/// اختبارات الواجهة (لا خمول أبدًا) رغم أن كل عمل البيانات
+/// والرسم خلفي أو محايد. تأجيل الاستدعاء لم يغيّر شيئًا لأن
+/// العلة في آلية التمرير نفسها لا توقيتها. البديل المعلن
+/// ‎scrollPosition(id:anchor:)‎ مع ‎scrollTargetLayout‎ يديره
+/// النظام بهندسة أهداف معروفة: يبدأ الشريط متمركزًا على الصورة
+/// الحالية، ويتبعها عند التبديل، وتمرّير المستخدم اليدوي يحدّث
+/// الموضع دون أي كتابة راجعة إلى حالة المحرر فلا حلقة.
+private struct EditorFilmstripBar: View {
+    let items: [EditorFilmstripItem]
+    let currentID: UUID
+    let thumbSize: CGFloat
+    let isSwitching: Bool
+    let onSelect: (EditorFilmstripItem) -> Void
+
+    /// معرّف المصغرة المتمركزة حاليًا؛ يبدأ بالصورة المفتوحة
+    /// فيظهر الشريط عليها من أول تخطيط دون استدعاء تمرير.
+    @State private var scrolledID: UUID?
+
+    init(items: [EditorFilmstripItem], currentID: UUID,
+         thumbSize: CGFloat, isSwitching: Bool,
+         onSelect: @escaping (EditorFilmstripItem) -> Void) {
+        self.items = items
+        self.currentID = currentID
+        self.thumbSize = thumbSize
+        self.isSwitching = isSwitching
+        self.onSelect = onSelect
+        _scrolledID = State(initialValue: currentID)
+    }
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 6) {
+                ForEach(items) { item in
+                    cell(item)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .contentMargins(.horizontal, 10, for: .scrollContent)
+        .contentMargins(.vertical, 8, for: .scrollContent)
+        .scrollPosition(id: $scrolledID, anchor: .center)
+        .background(WaslaTheme.background)
+        .accessibilityIdentifier("editor-filmstrip")
+        .frame(height: thumbSize + 16)
+        .onChange(of: currentID) { _, newID in
+            // تبديل الصورة بنقر مصغرة أو سحب الصورة يوسّط
+            // الحالية بحركة؛ تمرير المستخدم اليدوي لا يمر هنا
+            // لأنه لا يغيّر currentID.
+            withAnimation { scrolledID = newID }
+        }
+    }
+
+    private func cell(_ item: EditorFilmstripItem) -> some View {
+        let isCurrent = item.id == currentID
+        return Button {
+            onSelect(item)
+        } label: {
+            ZStack {
+                WaslaTheme.panelElevated
+                if let data = item.thumbnailData,
+                   let image = UIImage(data: data) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image(systemName: "photo")
+                        .font(.system(size: 16, weight: .light))
+                        .foregroundStyle(WaslaTheme.textSecondary)
+                }
+            }
+            .frame(width: thumbSize, height: thumbSize)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(isCurrent ? WaslaTheme.accent
+                                            : WaslaTheme.hairline,
+                                  lineWidth: isCurrent ? 2.5 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isSwitching)
+        .accessibilityLabel(item.fileName
+                            + (isCurrent ? " — الصورة الحالية" : ""))
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 }
 
