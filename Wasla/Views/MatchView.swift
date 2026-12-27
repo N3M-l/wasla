@@ -157,7 +157,10 @@ struct MatchView: View {
         // العرض — كان الربط السابق (isPresented مخصص + if let +
         // Binding يكتب حالتين) يعيد تقييم جسم الشاشة والورقة مع
         // كل كتابة من المحرر.
-        .sheet(item: $editingPhoto) { photo in
+        // آيباد: محرر كامل الشاشة بلوحته الجانبية (BRIEF-UI)،
+        // لا ورقة صغيرة وسط المكتبة. آيفون: ورقة كبيرة كما هي.
+        .modifier(EditorPresentation(isCompact: isCompact,
+                                     item: $editingPhoto) { photo in
             EditorView(
                 photo: photo,
                 filmstrip: activeRecords.map { record in
@@ -168,9 +171,7 @@ struct MatchView: View {
                 loadPhoto: { id in await loadEditorPhoto(id: id) },
                 persistPhoto: { item in persist(item) }
             )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.hidden)
-        }
+        })
         .sheet(isPresented: $showShare) { ShareSheet(items: shareURLs) }
         .sheet(isPresented: $showExportSheet) {
             ExportSheetView(
@@ -319,11 +320,16 @@ struct MatchView: View {
                 exportSelection()
             }
             .accessibilityIdentifier("match-export")
-            WaslaIconButton(icon: "sparkles", label: "فرز ذكي",
-                            isDisabled: activeRecords.isEmpty || isBusy) {
-                showSmartSort = true
+            // على الآيفون يفيض الشريط بستة أزرار 44 مع قائمة الجلسة
+            // فيُقصّ طرفاه وتضيع ضغطات الأزرار؛ الفرز الذكي ينتقل
+            // لقائمة الفيض هناك ويبقى زرًا ظاهرًا على الآيباد.
+            if !isCompact {
+                WaslaIconButton(icon: "sparkles", label: "فرز ذكي",
+                                isDisabled: activeRecords.isEmpty || isBusy) {
+                    showSmartSort = true
+                }
+                .accessibilityIdentifier("match-smart-sort")
             }
-            .accessibilityIdentifier("match-smart-sort")
             overflowMenu
         }
         .padding(.horizontal, 8)
@@ -436,7 +442,9 @@ struct MatchView: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
-                    Text("\(activeRecords.count) صورة — متبقٍ للتصدير \(activeRecords.filter { $0.exportedAt == nil }.count)")
+                    Text(isCompact
+                         ? "\(activeRecords.count) صورة · متبقٍ \(activeRecords.filter { $0.exportedAt == nil }.count)"
+                         : "\(activeRecords.count) صورة — متبقٍ للتصدير \(activeRecords.filter { $0.exportedAt == nil }.count)")
                         .font(.caption2)
                         .foregroundStyle(WaslaTheme.textSecondary)
                         .lineLimit(1)
@@ -445,7 +453,8 @@ struct MatchView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(WaslaTheme.textSecondary)
             }
-            .frame(minHeight: 44)
+            .frame(maxWidth: isCompact ? 118 : 240, minHeight: 44,
+                   alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -457,6 +466,12 @@ struct MatchView: View {
     /// أفعال ثانوية في قائمة مدمجة: مجلد خارجي، سلة، تخزين، نسخ احتياطي.
     private var overflowMenu: some View {
         Menu {
+            if isCompact {
+                Button { showSmartSort = true } label: {
+                    Label("فرز ذكي", systemImage: "sparkles")
+                }
+                .disabled(activeRecords.isEmpty || isBusy)
+            }
             if currentSession?.externalFolderName != nil {
                 Button { rescanExternalFolder() } label: {
                     Label("إعادة فحص «\(currentSession?.externalFolderName ?? "")»",
@@ -573,7 +588,7 @@ struct MatchView: View {
                 .accessibilityIdentifier("match-paste-edits")
                 .accessibilityLabel("لصق إعدادات منسوخة مختارة على المحدد")
                 Button { showExportSheet = true } label: {
-                    selectionLabel("تعديل وتصدير",
+                    selectionLabel(isCompact ? "تصدير" : "تعديل وتصدير",
                                    icon: "square.and.arrow.up")
                         .font(.subheadline.weight(.bold))
                         .lineLimit(1)
@@ -1993,6 +2008,29 @@ struct StorageInfoView: View {
         }
         .font(.subheadline)
         .frame(minHeight: 44)
+    }
+}
+
+/// عرض المحرر: كامل الشاشة على العرض العريض (آيباد) حتى تظهر
+/// اللوحة الجانبية والهيستوغرام والمصغرات بحجمها الكامل،
+/// وورقة كبيرة على الآيفون كما صُممت شاشته.
+private struct EditorPresentation<EditorContent: View>: ViewModifier {
+    let isCompact: Bool
+    @Binding var item: PhotoItem?
+    @ViewBuilder let editor: (PhotoItem) -> EditorContent
+
+    func body(content: Content) -> some View {
+        if isCompact {
+            content.sheet(item: $item) { photo in
+                editor(photo)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.hidden)
+            }
+        } else {
+            content.fullScreenCover(item: $item) { photo in
+                editor(photo)
+            }
+        }
     }
 }
 

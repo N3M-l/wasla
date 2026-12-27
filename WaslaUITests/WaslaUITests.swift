@@ -77,6 +77,8 @@ final class WaslaUITests: XCTestCase {
         // متى وُجدت صور؛ بلا صور يكون زر التحديد معطّلًا فلا شريط.
         let selectButton = app.descendants(matching: .any)["match-select"].firstMatch
         XCTAssertTrue(selectButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(selectButton.isHittable,
+                      "زر التحديد يجب أن يكون داخل الشاشة قابلًا للضغط")
         if selectButton.isEnabled {
             selectButton.tap()
             let selectAll = app.descendants(matching: .any)["match-select-all"].firstMatch
@@ -271,6 +273,7 @@ extension WaslaUITests {
         app.launch()
         let settings = app.buttons["section-settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        XCTAssertTrue(settings.isHittable)
         settings.tap()
         XCTAssertTrue(app.descendants(matching: .any)["settings-appearance"]
             .firstMatch.waitForExistence(timeout: 5))

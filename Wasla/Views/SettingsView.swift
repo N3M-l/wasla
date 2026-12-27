@@ -20,23 +20,31 @@ struct SettingsView: View {
                                              "Appearance, language, privacy"))
             Form {
                 Section(settings.t("المظهر", "Appearance")) {
-                    Picker(settings.t("المظهر", "Appearance"),
-                           selection: $settings.appearance) {
-                        ForEach(AppSettings.Appearance.allCases) { item in
-                            Text(item.label(settings.language)).tag(item)
+                    // حاوية وصول صريحة: معرّف المنتقي المجزّأ وحده
+                    // لا يظهر في شجرة الوصول على الآيفون داخل Form.
+                    VStack(spacing: 0) {
+                        Picker(settings.t("المظهر", "Appearance"),
+                               selection: $settings.appearance) {
+                            ForEach(AppSettings.Appearance.allCases) { item in
+                                Text(item.label(settings.language)).tag(item)
+                            }
                         }
+                        .pickerStyle(.segmented)
                     }
-                    .pickerStyle(.segmented)
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("settings-appearance")
                 }
                 Section(settings.t("اللغة", "Language")) {
-                    Picker(settings.t("اللغة", "Language"),
-                           selection: $settings.language) {
-                        ForEach(AppSettings.Language.allCases) { item in
-                            Text(item.label).tag(item)
+                    VStack(spacing: 0) {
+                        Picker(settings.t("اللغة", "Language"),
+                               selection: $settings.language) {
+                            ForEach(AppSettings.Language.allCases) { item in
+                                Text(item.label).tag(item)
+                            }
                         }
+                        .pickerStyle(.segmented)
                     }
-                    .pickerStyle(.segmented)
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("settings-language")
                     Text(settings.t("اتجاه الواجهة يتبع اللغة فورًا. شاشات التحرير التفصيلية عربية حاليًا.",
                                     "Layout direction follows the language immediately. Detailed editor screens are Arabic for now."))
@@ -87,6 +95,7 @@ struct SettingsView: View {
                         Spacer()
                         Text(version).foregroundStyle(WaslaTheme.textSecondary)
                     }
+                    .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("settings-version")
                 }
             }
