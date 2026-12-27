@@ -158,7 +158,11 @@ final class DiagnosticsIntegrationTests: XCTestCase {
         }
         try server.start()
         defer { server.stop() }
-        await fulfillment(of: [started], timeout: 10)
+        let startResult = await fulfillment(of: [started], timeout: 10)
+        guard startResult == .completed else {
+            XCTFail(box.failure ?? "لم يبدأ خادم FTP")
+            return
+        }
 
         let control = TCPConnection(host: "127.0.0.1", port: 23212)
         try await control.connect(timeout: 5)
@@ -183,10 +187,14 @@ final class DiagnosticsIntegrationTests: XCTestCase {
         let opening = try await control.receiveLine()
         XCTAssertTrue(opening.hasPrefix("150"), opening)
         try await data.send(payload)
-        data.close()
+        data.closeGracefully()
         let done = try await control.receiveLine()
         XCTAssertTrue(done.hasPrefix("226"), done)
-        await fulfillment(of: [received], timeout: 10)
+        let receiveResult = await fulfillment(of: [received], timeout: 10)
+        guard receiveResult == .completed else {
+            XCTFail(box.failure ?? "لم يصل حدث استقبال الملف")
+            return
+        }
         let file = try XCTUnwrap(box.file, box.failure ?? "لا ملف")
         XCTAssertEqual(file.fileName, "LOOP0001.jpg")
         XCTAssertEqual(file.fileSize, Int64(payload.count))
@@ -206,7 +214,11 @@ final class DiagnosticsIntegrationTests: XCTestCase {
         }
         try server.start()
         defer { server.stop() }
-        await fulfillment(of: [started], timeout: 10)
+        let startResult = await fulfillment(of: [started], timeout: 10)
+        guard startResult == .completed else {
+            XCTFail("لم يبدأ خادم FTP")
+            return
+        }
         let control = TCPConnection(host: "127.0.0.1", port: 23213)
         try await control.connect(timeout: 5)
         defer { control.close() }

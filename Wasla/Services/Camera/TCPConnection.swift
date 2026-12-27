@@ -65,9 +65,13 @@ final class TCPConnection: @unchecked Sendable {
         }
     }
 
-    func send(_ data: Data) async throws {
+    /// إرسال بمهلة فعلية: عند انتهائها يُغلق الاتصال ويُرمى
+    /// timedOut، فلا تعلّق عملية شبكة بلا رد إلى الأبد.
+    func send(_ data: Data, timeout: TimeInterval = 15) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let gate = ResumeGate()
             connection.send(content: data, completion: .contentProcessed { error in
+                guard gate.claim() else { return }
                 if let error {
                     continuation.resume(throwing: CameraEngineError.connectionFailed(
                         error.localizedDescription))
@@ -75,6 +79,26 @@ final class TCPConnection: @unchecked Sendable {
                     continuation.resume()
                 }
             })
+            queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                if gate.claim() {
+                    self?.close()
+                    continuation.resume(
+                        throwing: CameraEngineError.timedOut("إرسال للكاميرا"))
+                }
+            }
+        }
+    }
+
+    /// إغلاق رشيق: FIN بعد البيانات المرسلة ثم إلغاء، حتى لا
+    /// يقطع الإلغاء الفوري نقلًا اكتمل إرساله (قناة بيانات FTP).
+    func closeGracefully() {
+        connection.send(content: nil, contentContext: .finalMessage,
+                        isComplete: true,
+                        completion: .contentProcessed { [weak self] _ in
+                            self?.close()
+                        })
+        queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+            self?.close()
         }
     }
 
@@ -124,7 +148,9 @@ final class TCPConnection: @unchecked Sendable {
             guard Date() < deadline else {
                 throw CameraEngineError.timedOut("قراءة رد FTP")
             }
-            let chunk = try await receiveFromNetwork(maximum: 8192)
+            let chunk = try await receiveFromNetwork(
+                maximum: 8192,
+                timeout: max(0.1, deadline.timeIntervalSinceNow))
             if chunk.isEmpty {
                 throw CameraEngineError.connectionFailed("أُغلق اتصال FTP فجأة")
             }
@@ -152,10 +178,15 @@ final class TCPConnection: @unchecked Sendable {
         return chunk
     }
 
-    private func receiveFromNetwork(maximum: Int) async throws -> Data {
+    /// قراءة بمهلة فعلية على مستوى الاستمرارية نفسها: صمت
+    /// الطرف الآخر لا يعلّق القراءة بلا نهاية.
+    private func receiveFromNetwork(maximum: Int,
+                                    timeout: TimeInterval = 15) async throws -> Data {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+            let gate = ResumeGate()
             connection.receive(minimumIncompleteLength: 1, maximumLength: maximum) {
                 data, _, isComplete, error in
+                guard gate.claim() else { return }
                 if let error {
                     continuation.resume(throwing: CameraEngineError.connectionFailed(
                         error.localizedDescription))
@@ -165,6 +196,13 @@ final class TCPConnection: @unchecked Sendable {
                     continuation.resume(returning: Data())
                 } else {
                     continuation.resume(returning: Data())
+                }
+            }
+            queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                if gate.claim() {
+                    self?.close()
+                    continuation.resume(
+                        throwing: CameraEngineError.timedOut("قراءة رد الكاميرا"))
                 }
             }
         }

@@ -29,7 +29,7 @@ enum UITestSeed {
             at: directory, withIntermediateDirectories: true)
         var fingerprints: Set<String> = []
         let isos = [250, 800, 1600, 3200, 6400]
-        for index in 0..<24 {
+        for index in 0..<18 {
             guard let data = syntheticJPEG(index: index) else { continue }
             let url = directory.appendingPathComponent(
                 String(format: "SEED%04d.jpg", index + 1))
@@ -73,7 +73,7 @@ enum UITestSeed {
     /// صورة ملعب تجريدية مولّدة: عشب وخطوط وكرة، بألوان تتغير
     /// مع الفهرس حتى تتميز المصغرات في الشبكة واللقطات.
     private static func syntheticJPEG(index: Int) -> Data? {
-        let size = CGSize(width: 1200, height: 800)
+        let size = CGSize(width: 900, height: 600)
         let renderer = UIGraphicsImageRenderer(size: size)
         let hue = CGFloat(index % 8) / 8
         let image = renderer.image { context in
@@ -83,15 +83,15 @@ enum UITestSeed {
             cg.fill(CGRect(origin: .zero, size: size))
             UIColor(white: 1, alpha: 0.85).setStroke()
             cg.setLineWidth(6)
-            cg.strokeEllipse(in: CGRect(x: 450, y: 250,
-                                        width: 300, height: 300))
-            cg.stroke(CGRect(x: 60, y: 60, width: 1080, height: 680))
+            cg.strokeEllipse(in: CGRect(x: 330, y: 180,
+                                        width: 240, height: 240))
+            cg.stroke(CGRect(x: 45, y: 45, width: 810, height: 510))
             UIColor(hue: hue, saturation: 0.8,
                     brightness: 0.9, alpha: 1).setFill()
-            let ballX = 150 + CGFloat((index * 137) % 900)
-            cg.fillEllipse(in: CGRect(x: ballX, y: 520,
+            let ballX = 110 + CGFloat((index * 97) % 680)
+            cg.fillEllipse(in: CGRect(x: ballX, y: 390,
                                       width: 90, height: 90))
-            cg.fill(CGRect(x: 520, y: 300, width: 70, height: 220))
+            cg.fill(CGRect(x: 390, y: 220, width: 55, height: 170))
         }
         return image.jpegData(compressionQuality: 0.9)
     }

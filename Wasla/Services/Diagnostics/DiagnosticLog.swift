@@ -49,6 +49,9 @@ enum DiagnosticSanitizer {
         let patterns: [(String, String)] = [
             // ftp://user:pass@host وكل مخطط مشابه
             (#"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s:]+:[^/@\s]+@"#, "$1•••:•••@"),
+            // Authorization: Bearer xxx كاملة قبل النمط العام،
+            // وإلا حُجبت كلمة Bearer وبقي التوكن مكشوفًا
+            (#"(?i)(authorization)(\s*[:=]\s*)(?:bearer\s+)?\S+"#, "$1$2•••"),
             // password=... / كلمة المرور: ... / token: ...
             (#"(?i)(password|passwd|pwd|pass|token|secret|api[_-]?key|authorization|كلمة المرور|كلمة السر)(\s*[:=]\s*|\s+)\S+"#,
              "$1$2•••"),
