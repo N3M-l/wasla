@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 import Photos
+import PhotosUI
 
 /// وضع المباراة بجلسات محفوظة: يستقبل ← يعدّل ← يرسل.
 /// الصور والتعديلات والتقييمات في SwiftData، والأصول منسوخة على القرص
@@ -48,6 +49,8 @@ struct MatchView: View {
     @State private var pendingDuplicates: [URL] = []
     @State private var showDuplicateChoice = false
     @State private var showImportChoice = false
+    @State private var showGalleryPicker = false
+    @State private var gallerySelection: [PhotosPickerItem] = []
     @StateObject private var receiveCoordinator = ReceiveCoordinator()
     @State private var showReceive = false
     @State private var showMatchInfo = false
@@ -157,6 +160,15 @@ struct MatchView: View {
             case .failure(let error):
                 errorMessage = WaslaError.importFailed(reason: error.localizedDescription).errorDescription
             }
+        }
+        .photosPicker(isPresented: $showGalleryPicker,
+                      selection: $gallerySelection,
+                      maxSelectionCount: nil,
+                      matching: .images)
+        .onChange(of: gallerySelection) { _, items in
+            guard !items.isEmpty else { return }
+            gallerySelection = []
+            importFromGallery(items)
         }
         // ورقة بعنصر لا بربط isPresented يدوي: المحرر يملك حالة
         // صورته داخليًا ويحفظ عند اختفائه، فلا تُكتب حالة هذه
@@ -288,9 +300,14 @@ struct MatchView: View {
         }
         .confirmationDialog("من أين تستورد؟", isPresented: $showImportChoice,
                             titleVisibility: .visible) {
-            Button("ملفات صور وRAW") { importKind = .files; showImporter = true }
+            Button("المعرض") { presentAfterDialog { showGalleryPicker = true } }
+            Button("الملفات (صور وRAW)") {
+                importKind = .files
+                presentAfterDialog { showImporter = true }
+            }
             Button("مجلد خارجي (SSD / قارئ ذاكرة)") {
-                importKind = .externalFolder; showImporter = true
+                importKind = .externalFolder
+                presentAfterDialog { showImporter = true }
             }
             Button("إلغاء", role: .cancel) {}
         }
@@ -504,7 +521,7 @@ struct MatchView: View {
                       systemImage: "square.and.arrow.up.on.square")
             }
             .disabled((activeRecords.isEmpty && trashedRecords.isEmpty) || isBusy)
-            Button { importKind = .backup; showImporter = true } label: {
+            Button { importKind = .backup; presentAfterDialog { showImporter = true } } label: {
                 Label("استعادة نسخة احتياطية",
                       systemImage: "square.and.arrow.down.on.square")
             }
@@ -1047,6 +1064,52 @@ struct MatchView: View {
 
     // MARK: - الاستيراد إلى القرص
 
+
+    /// فتح منتقي (معرض/ملفات) أثناء إغلاق حوار الخيارات يتعارض
+    /// في SwiftUI فلا يظهر المنتقي أصلًا — سبب «إضافة الصور لا
+    /// تعمل». ننتظر اكتمال إغلاق الحوار ثم نقدّم المنتقي.
+    private func presentAfterDialog(_ present: @escaping () -> Void) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            present()
+        }
+    }
+
+    /// استيراد من معرض الصور: كل عنصر يُنسخ ملفًا أصليًا (بامتداده،
+    /// RAW إن أتاحه النظام) إلى مجلد مؤقت ثم يدخل نفس مسار
+    /// importFiles: نسخ للجلسة وبصمة ومكررات وترتيب، والأصل في
+    /// المعرض لا يُمس.
+    private func importFromGallery(_ items: [PhotosPickerItem]) {
+        let generation = beginOperation()
+        operationTask = Task { @MainActor in
+            var urls: [URL] = []
+            var failed = 0
+            for (index, item) in items.enumerated() {
+                guard isCurrent(generation) else { return }
+                progressText = "جلب من المعرض \(index + 1) من \(items.count)"
+                do {
+                    if let file = try await item.loadTransferable(
+                        type: GalleryImportFile.self) {
+                        urls.append(file.url)
+                    } else {
+                        failed += 1
+                    }
+                } catch {
+                    failed += 1
+                }
+            }
+            guard isCurrent(generation) else { return }
+            if urls.isEmpty {
+                finishOperation(generation: generation)
+                errorMessage = "تعذّر جلب أي صورة من المعرض. جرّب مرة أخرى أو استورد من الملفات."
+                return
+            }
+            if failed > 0 {
+                statusMessage = "تعذّر جلب \(failed) صورة من المعرض، ويُستورد الباقي"
+            }
+            importFiles(urls, allowDuplicates: false)
+        }
+    }
 
     private func importFiles(_ urls: [URL], allowDuplicates: Bool) {
         guard let session = currentSession else { return }
@@ -2050,4 +2113,25 @@ struct ShareSheet: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
+
+
+/// ملف صورة منقول من معرض الصور بامتداده الأصلي (JPEG/HEIC/RAW
+/// إن أتاحه النظام)، منسوخ إلى مجلد مؤقت خاص بالتطبيق حتى
+/// يستورده مسار الجلسة المعتاد. الأصل في المعرض لا يُمس.
+struct GalleryImportFile: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentTypes: [.image, .rawImage]) { received in
+            let dir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("gallery-import", isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: dir, withIntermediateDirectories: true)
+            let destination = dir.appendingPathComponent(
+                "\(UUID().uuidString)-\(received.file.lastPathComponent)")
+            try FileManager.default.copyItem(at: received.file, to: destination)
+            return GalleryImportFile(url: destination)
+        }
+    }
 }

@@ -53,8 +53,14 @@ final class WaslaUITests: XCTestCase {
                       "زر الاستيراد يجب أن يظهر في شريط المباراة")
         XCTAssertTrue(importButton.isHittable, "زر الاستيراد يجب أن يكون قابلًا للضغط")
         importButton.tap()
-        XCTAssertTrue(app.buttons["ملفات صور وRAW"].waitForExistence(timeout: 5),
-                      "ضغط الاستيراد يجب أن يفتح خيارات المصدر")
+        XCTAssertTrue(app.buttons["المعرض"].waitForExistence(timeout: 5),
+                      "ضغط الاستيراد يجب أن يفتح خيار المعرض")
+        XCTAssertTrue(app.buttons["الملفات (صور وRAW)"].waitForExistence(timeout: 5),
+                      "ضغط الاستيراد يجب أن يفتح خيار الملفات")
+        XCTAssertTrue(app.buttons["المعرض"].firstMatch.isHittable,
+                      "خيار المعرض يجب أن يكون قابلًا للضغط")
+        XCTAssertTrue(app.buttons["الملفات (صور وRAW)"].firstMatch.isHittable,
+                      "خيار الملفات يجب أن يكون قابلًا للضغط")
         // الحوار يظهر فقاعة بلا زر إلغاء (آيفون وآيباد في
         // iOS 26): نغلقها بلمس خارجها أعلى الشاشة، لأن لمس
         // أسفلها يقع داخل ورقة الحوار نفسها فلا تُغلق وتبقى
@@ -65,7 +71,7 @@ final class WaslaUITests: XCTestCase {
         } else {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
         }
-        let importChoice = app.buttons["ملفات صور وRAW"].firstMatch
+        let importChoice = app.buttons["المعرض"].firstMatch
         let dialogGone = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"),
             object: importChoice)
