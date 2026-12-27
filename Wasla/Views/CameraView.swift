@@ -30,8 +30,8 @@ struct CameraView: View {
         VStack(spacing: 0) {
             WaslaTopBar(title: "كاميرا",
                         subtitle: engine.connected?.displayName ?? "غير متصلة")
+            statusPanel
             List {
-            statusSection
             if engine.isConnected {
                 connectedSection
                 cardSection
@@ -69,8 +69,11 @@ struct CameraView: View {
 
     // MARK: - أقسام
 
-    private var statusSection: some View {
-        Section("حالة الربط") {
+    private var statusPanel: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("حالة الربط")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(WaslaTheme.textSecondary)
             VStack(alignment: .leading, spacing: 3) {
                 Label(engine.connected?.displayName ?? "غير متصلة",
                       systemImage: engine.isConnected ? "camera.fill" : "camera")
@@ -108,6 +111,10 @@ struct CameraView: View {
                     .accessibilityIdentifier("camera-error")
             }
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(WaslaTheme.panel)
     }
 
     private var connectedSection: some View {
