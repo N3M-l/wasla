@@ -17,12 +17,12 @@ targets:
       - path: Wasla
         excludes:
           - "Info.plist"
-    info:
-      path: Wasla/Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.numan.wasla
         PRODUCT_NAME: Wasla
+        INFOPLIST_FILE: Wasla/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
         MARKETING_VERSION: "0.4.0"
         CURRENT_PROJECT_VERSION: "4"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true

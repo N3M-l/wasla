@@ -292,7 +292,8 @@ final class CameraEngineTests: XCTestCase {
 
     func testGuidesCoverPriorityAndBrands() {
         let guideIDs = Set(CameraGuides.all.map(\.id))
-        for required in ["canon-r3", "canon-r6", "canon-5d", "canon-1dx",
+        for required in ["canon-r3", "canon-r6",
+                         "canon-1dx-mark-ii", "canon-5d-mark-iv",
                          "nikon", "sony", "fujifilm", "panasonic",
                          "om-system", "leica", "pentax"] {
             XCTAssertTrue(guideIDs.contains(required), "دليل مفقود: \(required)")
@@ -301,9 +302,24 @@ final class CameraEngineTests: XCTestCase {
             XCTAssertFalse(guide.steps.isEmpty, guide.id)
             XCTAssertFalse(guide.transports.isEmpty, guide.id)
         }
-        // 1D X و5D: الجيل غير محسوم فلا دليل يفترض جيلًا واحدًا
-        let oneDX = CameraGuides.priority.first { $0.id == "canon-1dx" }
-        XCTAssertTrue(oneDX?.notes.joined().contains("غير محسوم") == true)
+        // الأولوية بترتيبها: R3 ثم R6 ثم الطرازان المؤكدان من EXIF
+        XCTAssertEqual(CameraGuides.priority.map(\.id),
+                       ["canon-r3", "canon-r6",
+                        "canon-1dx-mark-ii", "canon-5d-mark-iv"])
+        // 1D X Mark II: Ethernet/FTP وUSB، بلا واي فاي مدمج
+        let oneDX = CameraGuides.priority.first { $0.id == "canon-1dx-mark-ii" }
+        XCTAssertEqual(oneDX?.transports, [.ftp, .usb])
+        XCTAssertTrue(oneDX?.steps.joined().contains("لا واي فاي مدمج") == true)
+        XCTAssertTrue(oneDX?.notes.joined().contains("مؤكد من EXIF") == true)
+        // 5D Mark IV: واي فاي مدمج وUSB وGPS
+        let fiveD = CameraGuides.priority.first { $0.id == "canon-5d-mark-iv" }
+        XCTAssertEqual(fiveD?.transports, [.ptpIP, .usb])
+        XCTAssertTrue(fiveD?.steps.joined().contains("GPS") == true)
+        XCTAssertTrue(fiveD?.notes.joined().contains("مؤكد من EXIF") == true)
+        // أجسام الأولوية نفس الطرازات وبنفس الترتيب
+        XCTAssertEqual(PriorityCameras.usersBodies.map(\.name),
+                       ["Canon EOS R3", "Canon EOS R6",
+                        "Canon EOS-1D X Mark II", "Canon EOS 5D Mark IV"])
     }
 
     func testTransportDefaults() {

@@ -6,7 +6,10 @@ import Foundation
 /// صدق الحالة: لا ماركة هنا «مدعومة» فعليًا بعد. كل ماركة حالتها
 /// «مخطط — يحتاج محرك ربط واختبار جهاز حقيقي»، ولا تتحول إلى مدعومة
 /// إلا بعد اختبار بث وتحكم ونقل على جسم فعلي من تلك الماركة.
-/// كاميرات المستخدم الأربع هي أولوية الاختبار الأولى.
+/// كاميرات المستخدم الأربع هي أولوية الاختبار الأولى: R3 وR6
+/// المعروفتان، و1D X Mark II و5D Mark IV المؤكدتان من EXIF
+/// ملفات RAW حقيقية (2026-12-27)؛ بقية الأجيال احتمالات عامة
+/// بلا أولوية ولا تُفترض.
 
 /// حالة دعم ماركة أو جسم — لا توجد حالة «مدعوم» دون اختبار جهاز.
 enum CameraSupportStatus: String {
@@ -151,16 +154,16 @@ enum PriorityCameras {
             status: .implementedNeedsDeviceTest
         ),
         PriorityCameraBody(
-            name: "Canon EOS 5D",
+            name: "Canon EOS-1D X Mark II",
             brandID: "canon",
-            note: "الموديل الدقيق غير محسوم؛ الأجيال الأقدم بلا واي فاي مدمج غالبًا فطريقها USB أو قارئ بطاقة",
-            status: .needsIdentification
+            note: "مؤكد من EXIF ملفات RAW حقيقية (CR2)؛ لا واي فاي مدمج — Ethernet/FTP أو USB، ويثبت الدعم باتصال وتصفح ونقل على الجسم الفعلي",
+            status: .implementedNeedsDeviceTest
         ),
         PriorityCameraBody(
-            name: "Canon EOS-1D X",
+            name: "Canon EOS 5D Mark IV",
             brandID: "canon",
-            note: "الجيل غير محسوم بعد (الأصلي / Mark II / Mark III) وطريقة الربط تختلف باختلافه",
-            status: .needsIdentification
+            note: "مؤكد من EXIF ملفات RAW حقيقية (CR2)؛ واي فاي مدمج وUSB وGPS مدمج، ويثبت الدعم باتصال وتصفح ونقل على الجسم الفعلي",
+            status: .implementedNeedsDeviceTest
         ),
     ]
 }

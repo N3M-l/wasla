@@ -104,6 +104,50 @@ final class WaslaUITests: XCTestCase {
         assertCameraScreen(app)
     }
 
+    /// لقطات شاشة لكل قسم للفحص البصري (BRIEF-UI: لا اعتماد
+    /// واجهة قبل فحص بصري): تُرفق اللقطات بنتيجة الاختبار
+    /// وتبقى دائمًا، ونشرها خارج نتيجة الاختبار يحتاج خطوة
+    /// workflow منفصلة. التنقل بأزرار section-* والانتظار
+    /// لعنصر مميز من كل قسم قبل لقطته.
+    func testCaptureSectionScreenshots() {
+        let app = XCUIApplication()
+        app.launch()
+
+        let sections: [(button: String, marker: XCUIElement, name: String)] = [
+            ("section-match",
+             app.descendants(matching: .any)["match-import"].firstMatch,
+             "01-match"),
+            ("section-shoot",
+             app.descendants(matching: .any)["shoot-shutter"].firstMatch,
+             "02-shoot"),
+            ("section-photobooth",
+             app.staticTexts["المناسبة"].firstMatch,
+             "03-photobooth"),
+            ("section-camera",
+             app.descendants(matching: .any)["camera-status"].firstMatch,
+             "04-camera"),
+        ]
+
+        for section in sections {
+            let button = app.buttons[section.button].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 10),
+                          "زر قسم \(section.button) يجب أن يظهر")
+            XCTAssertTrue(button.isHittable,
+                          "زر قسم \(section.button) يجب أن يكون قابلًا للضغط")
+            button.tap()
+            XCTAssertTrue(section.marker.waitForExistence(timeout: 10),
+                          "العنصر المميز لقسم \(section.name) يجب أن يظهر قبل اللقطة")
+            attachScreenshot(of: app, name: section.name)
+        }
+    }
+
+    private func attachScreenshot(of app: XCUIApplication, name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     /// حد الشاشة الفعلي من النافذة: إطار عنصر التطبيق نفسه قد
     /// يكون أضيق من النافذة في المحاكي (320 مقابل 402) فيعطي
     /// فشلًا كاذبًا لعناصر داخل الشاشة فعلًا.
