@@ -1281,9 +1281,10 @@ enum InstantDeliveryExecutor {
             with: .album, subtype: .any, options: options).firstObject
         do {
             try await PHPhotoLibrary.shared().performChanges {
-                let assetRequest = PHAssetChangeRequest
-                    .creationRequestForAssetFromImage(atFileURL: fileURL)
-                guard let placeholder =
+                guard let assetRequest = PHAssetChangeRequest
+                        .creationRequestForAssetFromImage(
+                            atFileURL: fileURL),
+                      let placeholder =
                         assetRequest.placeholderForCreatedAsset
                 else { return }
                 if let existing {
