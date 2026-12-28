@@ -550,6 +550,7 @@ enum PresetStore {
         "lensCorrection", "chromaticAberration",
         "maskEnabled", "maskInverted", "maskExposure", "maskShadows",
         "maskClarity", "maskBackgroundNoise", "masks",
+        "aiNoiseEnabled", "aiNoiseStrength",
     ]
 
     private static func validatePresetObject(_ object: [String: Any]) throws {
@@ -664,7 +665,8 @@ enum PresetStore {
                     throw WaslaError.importFailed(
                         reason: "حقل masks ليس قائمة أقنعة.")
                 }
-            case "lensCorrection", "maskEnabled", "maskInverted":
+            case "lensCorrection", "maskEnabled", "maskInverted",
+                 "aiNoiseEnabled":
                 guard isBool(value) else {
                     throw WaslaError.importFailed(
                         reason: "قيمة \(key) ليست منطقية.")

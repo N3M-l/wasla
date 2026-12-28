@@ -12,7 +12,9 @@ final class EditorNotes58Tests: XCTestCase {
     private func asymmetricPNG(width: Int = 200,
                                height: Int = 100) -> Data {
         let size = CGSize(width: width, height: height)
-        let renderer = UIGraphicsImageRenderer(size: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let image = renderer.image { context in
             UIColor.red.setFill()
             context.fill(CGRect(x: 0, y: 0,
@@ -110,7 +112,9 @@ final class EditorNotes58Tests: XCTestCase {
     func testChromaticAberrationToggleHasRealEffect() throws {
         // حافة حادة أبيض/أسود بهالة وردية على الحد
         let size = CGSize(width: 200, height: 100)
-        let image = UIGraphicsImageRenderer(size: size).image { context in
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
             UIColor.white.setFill()
             context.fill(CGRect(origin: .zero, size: size))
             UIColor.black.setFill()

@@ -245,7 +245,9 @@ final class MasksHistoryTests: XCTestCase {
     func testPreviewAndExportShareRecipeWithMask() throws {
         // نفس الوصفة بقناع: معاينة بنفس الدقة تطابق التصدير
         let size = CGSize(width: 128, height: 128)
-        let renderer = UIGraphicsImageRenderer(size: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let gray = renderer.image { context in
             UIColor(white: 0.45, alpha: 1).setFill()
             context.fill(CGRect(origin: .zero, size: size))
@@ -394,7 +396,9 @@ final class MasksHistoryTests: XCTestCase {
 
     func testTIFF16FromEditedDataAndHalfConversion() throws {
         let size = CGSize(width: 32, height: 32)
-        let renderer = UIGraphicsImageRenderer(size: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let gray = renderer.image { context in
             UIColor(white: 0.5, alpha: 1).setFill()
             context.fill(CGRect(origin: .zero, size: size))

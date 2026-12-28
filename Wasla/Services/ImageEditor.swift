@@ -532,8 +532,18 @@ enum ImageEditor {
         guard let edgeImage = edges.outputImage else { return input }
         let blur = CIFilter.gaussianBlur()
         blur.inputImage = edgeImage
-        blur.radius = 2
-        guard let mask = blur.outputImage?
+        blur.radius = Float(2 + 3 * amount)
+        guard let blurred = blur.outputImage?
+            .cropped(to: input.extent) else { return input }
+        // تضخيم قناع الحواف: قيمه الخام خافتة فكان المزج
+        // جزئيًا لا يزيل الهالة فعليًا عند قوة كاملة.
+        let amplify = CIFilter.colorMatrix()
+        amplify.inputImage = blurred
+        let gain = Float(1 + 3 * amount)
+        amplify.rVector = CIVector(x: CGFloat(gain), y: 0, z: 0, w: 0)
+        amplify.gVector = CIVector(x: 0, y: CGFloat(gain), z: 0, w: 0)
+        amplify.bVector = CIVector(x: 0, y: 0, z: CGFloat(gain), w: 0)
+        guard let mask = amplify.outputImage?
             .cropped(to: input.extent) else { return input }
         let blend = CIFilter.blendWithMask()
         blend.inputImage = gray

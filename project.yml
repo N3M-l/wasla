@@ -17,6 +17,10 @@ targets:
       - path: Wasla
         excludes:
           - "Info.plist"
+          - "Resources/**"
+    resources:
+      - path: Wasla/Resources/NAFNetDenoise.mlpackage
+      - path: Wasla/Resources/NAFNet-LICENSE.txt
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.numan.wasla

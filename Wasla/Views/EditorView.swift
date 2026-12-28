@@ -724,6 +724,7 @@ struct EditorView: View {
                 }
             }
             .environment(\.layoutDirection, .leftToRight)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("editor-image-area")
             .contentShape(Rectangle())
             .gesture(

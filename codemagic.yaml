@@ -24,7 +24,8 @@ workflows:
           # النموذج الثنائي (57MB) لا يدخل المستودع عبر push-files
           # النصي؛ يُبنى هنا من الأوزان الرسمية ببصمة موثقة ثم
           # يُدمج في IPA، والتطبيق نفسه يعمل بلا شبكة نهائيًا.
-          # فشل الخطوة لا يكسر البناء: التطبيق يتراجع للتقليدي.
+          # فشل الخطوة يكسر البناء عمدًا: لا نسخة بلا نموذج
+          # تُسلَّم بصمت، والاختبار يتحقق من دمجه فعلًا.
           set -x
           MODELDIR=Wasla/Resources/NAFNetDenoise.mlpackage
           if [ -d "$MODELDIR" ]; then
@@ -36,10 +37,12 @@ workflows:
             && python3 -m pip install --quiet torch coremltools \
             && python3 Tools/convert_nafnet.py \
                  /tmp/NAFNet-SIDD-width32.pth "$MODELDIR" \
-            && du -sh "$MODELDIR" \
-            || echo "WARNING: AI model build failed; app falls back to traditional denoise"
+            && du -sh "$MODELDIR"
           fi
-          ls -la Wasla/Resources/ || true
+          test -f "$MODELDIR/Manifest.json"
+          test -f "$MODELDIR/Data/com.apple.CoreML/model.mlmodel"
+          test -f "$MODELDIR/Data/com.apple.CoreML/weights/weight.bin"
+          ls -la Wasla/Resources/
       - name: Install XcodeGen and generate project
         script: |
           set -o pipefail

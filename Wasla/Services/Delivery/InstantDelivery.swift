@@ -419,9 +419,16 @@ struct DeliveryLedger: Equatable, Codable, Sendable {
         //    جلسة أخرى لقطة أخرى.
         var superseded: [UUID] = []
         if let pairKey = candidate.pairKey {
+            // الزوج يغطي داخل نفس القالب فقط: قالب مختلف
+            // تسليم مختلف مشروع لا تحجبه قاعدة الزوج.
             let pairTasks = tasks.filter {
                 $0.sessionID == candidate.sessionID
                     && $0.pairKey == pairKey
+                    && InstantDeliveryLogic.dedupKey(
+                        fingerprint: "", templateName: $0.templateName)
+                        == InstantDeliveryLogic.dedupKey(
+                            fingerprint: "",
+                            templateName: settings.templateName)
                     && ($0.state.isActive || $0.state == .done)
             }
             if kind == .raw {
