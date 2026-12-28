@@ -3,6 +3,7 @@ import SwiftData
 import UniformTypeIdentifiers
 import Photos
 import PhotosUI
+import CoreTransferable
 
 /// وضع المباراة بجلسات محفوظة: يستقبل ← يعدّل ← يرسل.
 /// الصور والتعديلات والتقييمات في SwiftData، والأصول منسوخة على القرص
@@ -2122,16 +2123,27 @@ struct ShareSheet: UIViewControllerRepresentable {
 struct GalleryImportFile: Transferable {
     let url: URL
 
+    // FileRepresentation يقبل نوعًا واحدًا في كل تمثيل
+    // (importedContentType بالمفرد)؛ تمثيلان بنفس النسخ:
+    // صورة عامة وRAW.
     static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(importedContentTypes: [.image, .rawImage]) { received in
-            let dir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("gallery-import", isDirectory: true)
-            try FileManager.default.createDirectory(
-                at: dir, withIntermediateDirectories: true)
-            let destination = dir.appendingPathComponent(
-                "\(UUID().uuidString)-\(received.file.lastPathComponent)")
-            try FileManager.default.copyItem(at: received.file, to: destination)
-            return GalleryImportFile(url: destination)
+        FileRepresentation(importedContentType: .image) { received in
+            try copyToTemporary(received)
         }
+        FileRepresentation(importedContentType: .rawImage) { received in
+            try copyToTemporary(received)
+        }
+    }
+
+    private static func copyToTemporary(
+        _ received: ReceivedTransferredFile) throws -> GalleryImportFile {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gallery-import", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: dir, withIntermediateDirectories: true)
+        let destination = dir.appendingPathComponent(
+            "\(UUID().uuidString)-\(received.file.lastPathComponent)")
+        try FileManager.default.copyItem(at: received.file, to: destination)
+        return GalleryImportFile(url: destination)
     }
 }
