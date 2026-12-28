@@ -281,4 +281,107 @@ final class RawNoiseTests: XCTestCase {
         XCTAssertTrue(exif.detailParts.contains("EF70-200mm f/2.8L USM"))
         XCTAssertFalse(exif.isEmpty)
     }
+
+    // MARK: - نويز تلقائي بلا ISO من تحليل الصورة
+
+    /// RGBA اصطناعي: أساس مسطح + ضوضاء حتمية بسعة معروفة.
+    private func rgbaNoise(width: Int, height: Int,
+                           amplitude: Int) -> [UInt8] {
+        var bytes = [UInt8](repeating: 255, count: width * height * 4)
+        var state: UInt64 = 0x2545F4914F6CDD1D
+        func next() -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(max(amplitude * 2, 1)))
+                - amplitude
+        }
+        for i in 0..<(width * height) {
+            for channel in 0..<3 {
+                let value = 128 + (amplitude == 0 ? 0 : next())
+                bytes[i * 4 + channel] = UInt8(min(255, max(0, value)))
+            }
+        }
+        return bytes
+    }
+
+    func testNoiseEstimatorCleanVsNoisy() throws {
+        let clean = try XCTUnwrap(NoiseEstimator.estimate(
+            rgba: rgbaNoise(width: 128, height: 128, amplitude: 0),
+            width: 128, height: 128))
+        XCTAssertEqual(clean.source, .imageAnalysis)
+        XCTAssertEqual(clean.luminance, 5, accuracy: 0.01,
+                       "صورة نظيفة تأخذ الحد الأدنى الخفيف لا صفرًا معطّلًا")
+        let noisy = try XCTUnwrap(NoiseEstimator.estimate(
+            rgba: rgbaNoise(width: 128, height: 128, amplitude: 28),
+            width: 128, height: 128))
+        XCTAssertGreaterThan(noisy.luminance, clean.luminance + 15,
+                             "ضوضاء أعلى = قوة إزالة أعلى")
+        XCTAssertGreaterThan(noisy.color, clean.color)
+        XCTAssertLessThanOrEqual(noisy.luminance, 75)
+        XCTAssertLessThan(noisy.detail, clean.detail)
+    }
+
+    func testNoiseSuggestionAlwaysAvailableWithoutISO() throws {
+        // PNG بلا ISO كما لقطة المستخدم: اقتراح من التحليل
+        let data = try makeJPEGData(width: 128, height: 128)
+        let suggestion = try XCTUnwrap(
+            NoiseEstimator.suggestion(iso: nil, data: data))
+        XCTAssertEqual(suggestion.source, .imageAnalysis)
+        XCTAssertGreaterThan(suggestion.luminance, 0)
+        // ISO معروف يبقى مصدره ISO لا التحليل
+        let byISO = try XCTUnwrap(
+            NoiseEstimator.suggestion(iso: 3200, data: data))
+        XCTAssertEqual(byISO.source, .iso(3200))
+    }
+
+    func testAutoDecisionAppliesNoiseWithoutISO() {
+        var stats = SmartImageStats()
+        stats.medianLuminance = 0.4
+        stats.meanRed = 0.4; stats.meanGreen = 0.4; stats.meanBlue = 0.4
+        stats.percentile5 = 0.05; stats.percentile95 = 0.9
+        let estimate = NoiseEstimator.suggestion(
+            luminanceSigma: 0.05, colorSigma: 0.04)
+        let decision = SmartSortLogic.autoDecision(
+            stats: stats, iso: nil, horizonDegrees: 0,
+            noiseEstimate: estimate)
+        XCTAssertEqual(decision.edit.noiseReduction,
+                       estimate.luminance, accuracy: 0.01,
+                       "الأوتو يطبق نويز التحليل عند غياب ISO")
+        XCTAssertGreaterThan(decision.edit.colorNoiseReduction, 0)
+    }
+
+    // MARK: - سلاسة: كاش مصغرات ومعاينة سحب مخفضة
+
+    func testThumbnailCacheDecodesDownsampledOnce() throws {
+        let data = try makeJPEGData(width: 1200, height: 900)
+        let id = UUID()
+        defer { ThumbnailImageCache.remove(id: id) }
+        let first = try XCTUnwrap(
+            ThumbnailImageCache.image(id: id, data: data))
+        XCTAssertLessThanOrEqual(
+            max(first.size.width, first.size.height),
+            CGFloat(ThumbnailImageCache.maxPixel),
+            "مصغرة الخلية بمقاس الخلية لا كاملة الدقة")
+        let second = try XCTUnwrap(
+            ThumbnailImageCache.image(id: id, data: data))
+        XCTAssertTrue(first === second,
+                      "الطلب الثاني من الكاش بلا فك ترميز جديد")
+    }
+
+    func testDragPreviewIsReducedAndFullPreviewUnchanged() throws {
+        let data = try makeJPEGData(width: 2000, height: 1500)
+        var edit = EditSettings()
+        edit.exposure = 0.3
+        edit.noiseReduction = 60
+        edit.colorNoiseReduction = 50
+        let drag = try XCTUnwrap(ImageEditor.renderPreview(
+            data: data, edit: edit, maxDimension: 900,
+            forceFastNoise: true))
+        XCTAssertLessThanOrEqual(max(drag.size.width, drag.size.height),
+                                 900)
+        let full = try XCTUnwrap(ImageEditor.renderPreview(
+            data: data, edit: edit))
+        XCTAssertEqual(max(full.size.width, full.size.height), 1600,
+                       accuracy: 1,
+                       "معاينة ما بعد الإفلات تبقى 1600px")
+    }
 }

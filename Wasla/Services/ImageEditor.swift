@@ -1,6 +1,7 @@
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import UIKit
+import ImageIO
 
 /// محرك تعديل بـ Core Image على GPU: تعريض وتباين وحرارة لون وحدة
 /// وتقليل ضوضاء لأيزو عالٍ، دون أي تمويه افتراضي يفسد الحدة.
@@ -10,7 +11,8 @@ enum ImageEditor {
     /// معاينة رخيصة أثناء سحب المنزلقات: تصغير المصدر أولًا
     /// لحد أقصى 1600 بكسل، والتصدير يبقى كامل الدقة دائمًا.
     static func renderPreview(data: Data, edit: EditSettings,
-                              maxDimension: CGFloat = 1600) -> UIImage? {
+                              maxDimension: CGFloat = 1600,
+                              forceFastNoise: Bool = false) -> UIImage? {
         guard let source = CIImage(data: data,
                                    options: [.applyOrientationProperty: true])
         else { return nil }
@@ -20,7 +22,12 @@ enum ImageEditor {
         let scaled = scale < 1
             ? source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             : source
-        let edited = apply(edit, to: scaled)
+        // أثناء سحب المنزلق: نويز سريع ومعاينة أصغر لسلاسة
+        // التمرير/السحب، وعند الإفلات رسم كامل بجودة الوصفة.
+        // التصدير لا يمر من هنا أصلًا فيبقى كامل الجودة.
+        var previewEdit = edit
+        if forceFastNoise { previewEdit.noiseMode = .fast }
+        let edited = apply(previewEdit, to: scaled)
         guard let cg = context.createCGImage(edited, from: edited.extent)
         else { return nil }
         return UIImage(cgImage: cg)
@@ -278,5 +285,65 @@ enum ImageEditor {
                                       y: -extent.origin.y))
         }
         return image
+    }
+}
+
+
+/// كاش مصغرات مفكوكة بمقاس الخلية: كانت كل خلية شبكة/شريط
+/// تفك `UIImage(data:)` في جسمها عند كل إعادة تقييم، فتتقطع
+/// السلاسة مع مئات الصور. هنا فك واحد مصغر (384px كحد أقصى،
+/// أكبر خلية 160pt) خارج الخيط الرئيسي عند التحميل، وبحث
+/// قاموسي رخيص داخل الخلية، وحد ذاكرة صريح.
+enum ThumbnailImageCache {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 400
+        cache.totalCostLimit = 64 * 1024 * 1024
+        return cache
+    }()
+
+    static let maxPixel = 384
+
+    /// صورة الخلية: من الكاش إن وُجدت، وإلا فك مصغر واحد
+    /// يُخزن. آمن من أي خيط (NSCache).
+    static func image(id: UUID, data: Data) -> UIImage? {
+        let key = id.uuidString as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let decoded = decode(data: data, maxPixel: maxPixel)
+        else { return nil }
+        store(id: id, image: decoded)
+        return decoded
+    }
+
+    /// تخزين صورة مفكوكة مسبقًا (تحميل خلفي/تجديد مصغرة).
+    static func store(id: UUID, data: Data) {
+        if let decoded = decode(data: data, maxPixel: maxPixel) {
+            store(id: id, image: decoded)
+        }
+    }
+
+    static func store(id: UUID, image: UIImage) {
+        let cost = Int(image.size.width * image.scale
+                       * image.size.height * image.scale) * 4
+        cache.setObject(image, forKey: id.uuidString as NSString,
+                        cost: max(cost, 1))
+    }
+
+    static func remove(id: UUID) {
+        cache.removeObject(forKey: id.uuidString as NSString)
+    }
+
+    /// فك مصغر عبر ImageIO بسقف بكسل — لا فك كامل ثم تصغير.
+    static func decode(data: Data, maxPixel: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(
+            data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(
+            source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
     }
 }

@@ -374,9 +374,36 @@ extension WaslaUITests {
         XCTAssertTrue(back.waitForExistence(timeout: 15),
                       "المحرر يجب أن يفتح بضغطة على الصورة")
         attachScreenshot(of: app, name: "08-editor-seeded")
+
+        // النويز التلقائي يعمل دائمًا: قسم إزالة النويز وزر
+        // تطبيقه مفعّل (ISO أو تحليل صورة) لا معطّل.
+        let noiseTab = app.buttons["إزالة النويز"].firstMatch
+        var noiseTabReady = noiseTab.waitForExistence(timeout: 5)
+            && noiseTab.isHittable
+        for _ in 0..<3 where !noiseTabReady {
+            app.swipeUp()
+            noiseTabReady = noiseTab.exists && noiseTab.isHittable
+        }
+        XCTAssertTrue(noiseTabReady, "قسم إزالة النويز يجب أن يُفتح")
+        if noiseTabReady {
+            noiseTab.tap()
+            let applyNoise = app.descendants(matching: .any)[
+                "editor-noise-suggested"].firstMatch
+            XCTAssertTrue(applyNoise.waitForExistence(timeout: 10),
+                          "زر تطبيق النويز التلقائي يجب أن يظهر")
+            XCTAssertTrue(applyNoise.isEnabled,
+                          "زر النويز التلقائي مفعّل دائمًا")
+        }
         back.tap()
         XCTAssertTrue(photo.waitForExistence(timeout: 10),
                       "الرجوع من المحرر يعيد الشبكة")
+
+        // تمرير الشبكة: سحب لأعلى ولأسفل يبقي الشبكة حية
+        // والصور قابلة للوصول (لا تعليق ولا اختفاء).
+        app.swipeUp()
+        app.swipeDown()
+        XCTAssertTrue(photo.waitForExistence(timeout: 10),
+                      "الشبكة تبقى عاملة بعد التمرير")
 
         let select = app.descendants(matching: .any)["match-select"]
             .firstMatch
@@ -387,6 +414,13 @@ extension WaslaUITests {
             .firstMatch
         XCTAssertTrue(selectAll.waitForExistence(timeout: 5))
         selectAll.tap()
+        // تعديل تلقائي للكل واضح في شريط التحديد ومفعّل
+        let autoAll = app.descendants(matching: .any)["match-auto-all"]
+            .firstMatch
+        XCTAssertTrue(autoAll.waitForExistence(timeout: 5),
+                      "زر تعديل تلقائي للكل يجب أن يظهر في شريط التحديد")
+        XCTAssertTrue(autoAll.isHittable)
+        XCTAssertTrue(autoAll.isEnabled)
         let editExport = app.descendants(matching: .any)["match-edit-export"]
             .firstMatch
         XCTAssertTrue(editExport.waitForExistence(timeout: 5),

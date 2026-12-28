@@ -13,7 +13,17 @@ import Foundation
 /// يدّعي مستوى Lightroom Denoise؛ التنفيذ الفعلي CINoiseReduction
 /// ووسيط لوني (CIMedianFilter) وتمويه لوني ممزوج من Core Image،
 /// وحدودها موثقة في README.
+///
+/// عند غياب ISO (PNG/مصدّرة/معرض) لا يتعطل التلقائي:
+/// `NoiseEstimator` يقدّر الضوضاء من الصورة نفسها (انحراف
+/// المناطق المسطحة) ويقترح قيمًا بمصدر معلن «تحليل الصورة».
 enum NoiseCurve {
+
+    /// مصدر الاقتراح بصدق: ISO معروف أو تحليل بكسلات الصورة.
+    enum Source: Equatable, Sendable {
+        case iso(Int)
+        case imageAnalysis
+    }
 
     struct Suggestion: Equatable, Sendable {
         /// ضوضاء الإضاءة 0...100
@@ -22,6 +32,7 @@ enum NoiseCurve {
         var color: Double
         /// حفظ التفاصيل 0...100 — ينخفض كلما ارتفع ISO
         var detail: Double
+        var source: Source = .imageAnalysis
     }
 
     /// نقاط الارتكاز: (ISO، إضاءة، لون). مضبوطة محافظة لحفظ
@@ -69,7 +80,8 @@ enum NoiseCurve {
         let detail = min(75, max(30, 75 - luminance * 0.5))
         return Suggestion(luminance: rounded(luminance),
                           color: rounded(color),
-                          detail: rounded(detail))
+                          detail: rounded(detail),
+                          source: .iso(iso))
     }
 
     private static func rounded(_ value: Double) -> Double {
@@ -88,7 +100,8 @@ enum NoiseCurve {
     }
 
     /// جماعي حسب ISO كل صورة على حدة: صورة ISO 250 لا تأخذ قوة
-    /// صورة ISO 6400. من لا ISO معروف له يُتخطى ويُعدّ، لا يُخمّن.
+    /// صورة ISO 6400. من لا ISO معروف له يُتخطى في هذه الدالة
+    /// النقية؛ مسار التطبيق يمرر تقدير تحليل الصورة بدل التخطي.
     static func applySuggestedBatch(
         _ items: [(iso: Int?, edit: EditSettings)]
     ) -> (edits: [EditSettings], applied: Int, skippedNoISO: Int) {
@@ -215,5 +228,124 @@ enum NoiseEngine {
         blender.setValue(background, forKey: kCIInputBackgroundImageKey)
         blender.setValue(mask, forKey: kCIInputMaskImageKey)
         return (blender.outputImage ?? background).cropped(to: background.extent)
+    }
+}
+
+/// تقدير ضوضاء من الصورة نفسها عند غياب ISO (PNG/مصدّرة/معرض):
+/// نقسم نسخة قريبة من الدقة الأصلية إلى كتل 16×16 ونأخذ
+/// الانحراف المعياري للإضاءة واللون في أهدأ ربع من الكتل
+/// (مناطق مسطحة: سماء/جدار/عشب بعيد) — الحواف والملمس في
+/// الكتل الصاخبة تُستبعد بالربع الأدنى، فيبقى أرضية النويز.
+/// تقدير محافظ بسقوف، لا يدّعي معرفة ISO، ومصدره معلن.
+enum NoiseEstimator {
+
+    /// من بيانات صورة: فك مصغر بسقف 1600px (تصغير أكبر يمحو
+    /// النويز بالمتوسط فيكذب التقدير). يعمل خارج الخيط الرئيسي
+    /// عند الاستدعاء من الواجهة/الدفعات.
+    static func estimate(data: Data) -> NoiseCurve.Suggestion? {
+        guard let cg = VisionSmartAnalyzer.downscaledImage(
+            data: data, maxPixel: 1600) else { return nil }
+        return estimate(cgImage: cg)
+    }
+
+    static func estimate(cgImage: CGImage) -> NoiseCurve.Suggestion? {
+        guard let pixels = rgbaPixels(cgImage) else { return nil }
+        return estimate(rgba: pixels.bytes,
+                        width: pixels.width, height: pixels.height)
+    }
+
+    /// قلب نقي قابل للاختبار: RGBA بايتات صفًا صفًا.
+    static func estimate(rgba bytes: [UInt8], width: Int,
+                         height: Int) -> NoiseCurve.Suggestion? {
+        let block = 16
+        guard width >= block * 2, height >= block * 2,
+              bytes.count >= width * height * 4 else { return nil }
+        var luminanceSigmas: [Double] = []
+        var colorSigmas: [Double] = []
+        for blockY in stride(from: 0, to: height - block + 1, by: block) {
+            for blockX in stride(from: 0, to: width - block + 1, by: block) {
+                var sumL = 0.0, sumL2 = 0.0
+                var sumRG = 0.0, sumRG2 = 0.0
+                var sumBG = 0.0, sumBG2 = 0.0
+                let n = Double(block * block)
+                for y in blockY..<(blockY + block) {
+                    var i = (y * width + blockX) * 4
+                    for _ in 0..<block {
+                        let r = Double(bytes[i]) / 255
+                        let g = Double(bytes[i + 1]) / 255
+                        let b = Double(bytes[i + 2]) / 255
+                        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                        sumL += lum; sumL2 += lum * lum
+                        let rg = r - g, bg = b - g
+                        sumRG += rg; sumRG2 += rg * rg
+                        sumBG += bg; sumBG2 += bg * bg
+                        i += 4
+                    }
+                }
+                func sigma(_ sum: Double, _ sum2: Double) -> Double {
+                    let mean = sum / n
+                    return sqrt(max(0, sum2 / n - mean * mean))
+                }
+                luminanceSigmas.append(sigma(sumL, sumL2))
+                colorSigmas.append(
+                    (sigma(sumRG, sumRG2) + sigma(sumBG, sumBG2)) / 2)
+            }
+        }
+        guard luminanceSigmas.count >= 4 else { return nil }
+        return suggestion(
+            luminanceSigma: lowerQuartile(luminanceSigmas),
+            colorSigma: lowerQuartile(colorSigmas))
+    }
+
+    /// تحويل انحراف المناطق المسطحة لقوة منزلقات محافظة:
+    /// صورة نظيفة (σ≈0.004) تأخذ حدًا أدنى خفيفًا 5 لا صفرًا
+    /// حتى يعمل «تطبيق» دائمًا، وصاخبة (σ≈0.06) نحو 50.
+    static func suggestion(luminanceSigma: Double,
+                           colorSigma: Double) -> NoiseCurve.Suggestion {
+        let luminance = clamp((luminanceSigma - 0.004) * 900, 5, 75)
+        let color = clamp((colorSigma - 0.003) * 800, 5, 70)
+        let detail = clamp(75 - luminance * 0.5, 30, 75)
+        return NoiseCurve.Suggestion(
+            luminance: (luminance * 10).rounded() / 10,
+            color: (color * 10).rounded() / 10,
+            detail: (detail * 10).rounded() / 10,
+            source: .imageAnalysis)
+    }
+
+    /// اقتراح واحد دائمًا عند توفر صورة: ISO إن عُرف، وإلا تحليل.
+    static func suggestion(iso: Int?, data: Data?)
+        -> NoiseCurve.Suggestion? {
+        if let byISO = NoiseCurve.suggested(iso: iso) { return byISO }
+        guard let data else { return nil }
+        return estimate(data: data)
+    }
+
+    private static func lowerQuartile(_ values: [Double]) -> Double {
+        let sorted = values.sorted()
+        let index = min(sorted.count - 1,
+                        max(0, Int(Double(sorted.count) * 0.25)))
+        return sorted[index]
+    }
+
+    private static func clamp(_ value: Double, _ low: Double,
+                              _ high: Double) -> Double {
+        min(high, max(low, value))
+    }
+
+    private static func rgbaPixels(_ cgImage: CGImage)
+        -> (bytes: [UInt8], width: Int, height: Int)? {
+        let width = cgImage.width, height = cgImage.height
+        guard width > 0, height > 0 else { return nil }
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(
+            data: &bytes, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        context.interpolationQuality = .none
+        context.draw(cgImage, in: CGRect(x: 0, y: 0,
+                                         width: width, height: height))
+        return (bytes, width, height)
     }
 }

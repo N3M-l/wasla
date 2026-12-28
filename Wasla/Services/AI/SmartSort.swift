@@ -98,7 +98,8 @@ enum SmartSortLogic {
     /// gray-world مقصوص بسقف آمن حتى لا يُفسد إضاءة ملعب
     /// ملونة قصدًا، وحدة/وضوح يتناسبان مع حدة الصورة المقاسة.
     static func autoDecision(stats: SmartImageStats, iso: Int?,
-                             horizonDegrees: Double)
+                             horizonDegrees: Double,
+                             noiseEstimate: NoiseCurve.Suggestion? = nil)
         -> (edit: EditSettings, confidence: Double,
             findings: [SmartFinding]) {
         var edit = EditSettings()
@@ -201,8 +202,11 @@ enum SmartSortLogic {
         edit.straighten = abs(horizonDegrees) <= 8
             ? clamp(-horizonDegrees, -8, 8) : 0
 
-        // نويز حسب ISO بمنحنى المرحلة 05
-        if let suggestion = NoiseCurve.suggested(iso: iso) {
+        // نويز تلقائي دائمًا: ISO بمنحنى المرحلة 05 إن عُرف،
+        // وإلا تقدير ضوضاء من تحليل الصورة نفسها — لا صورة
+        // بلا نويز تلقائي لمجرد غياب ISO (PNG/مصدّرة).
+        if let suggestion = NoiseCurve.suggested(iso: iso)
+            ?? noiseEstimate {
             edit = NoiseCurve.applying(suggestion, to: edit)
         }
 

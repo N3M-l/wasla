@@ -112,7 +112,11 @@ struct MatchView: View {
                             }
                         }
                     }
-                    .simultaneousGesture(dragSelectionGesture(width: geo.size.width))
+                    // إيماءة التحديد بالسحب في وضع التحديد فقط:
+                    // وجودها دائمًا ينافس تمرير الشبكة فيقطّعه.
+                    .modifier(DragSelectionModifier(
+                        isSelecting: isSelecting,
+                        gesture: dragSelectionGesture(width: geo.size.width)))
                 }
             }
         }
@@ -410,10 +414,21 @@ struct MatchView: View {
 
     /// تحديد بالسحب فوق الشبكة في وضع التحديد: يحدد كل خلية
     /// يمر عليها الإصبع. خارج وضع التحديد لا يتدخل في التمرير.
+    /// لقطة معرفات عند بدء سحب التحديد: لا فرز ولا بحث في
+    /// كل حدث حركة، ولا كتابة حالة إن الصورة محددة أصلًا —
+    /// كان كل حدث يعيد فرز السجلات ويكتب مجموعة التحديد
+    /// فيعيد تقييم الشبكة كلها أثناء التمرير.
+    @State private var dragSelectionIDs: [UUID] = []
+
     private func dragSelectionGesture(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 24)
             .onChanged { value in
-                guard isSelecting, width > 0, !activeRecords.isEmpty else { return }
+                guard isSelecting, width > 0 else { return }
+                if dragSelectionIDs.isEmpty {
+                    dragSelectionIDs = activeRecords.map(\.id)
+                }
+                let ids = dragSelectionIDs
+                guard !ids.isEmpty else { return }
                 let minCell: CGFloat = isCompact ? 112 : 160
                 let columnCount = max(1, Int((width + 2) / (minCell + 2)))
                 let cellSize = (width - CGFloat(columnCount - 1) * 2)
@@ -423,9 +438,12 @@ struct MatchView: View {
                                  max(0, Int(value.location.x / (cellSize + 2))))
                 let row = max(0, Int(value.location.y / (cellSize + 2)))
                 let index = row * columnCount + column
-                guard activeRecords.indices.contains(index) else { return }
-                selection.insert(activeRecords[index].id)
+                guard ids.indices.contains(index) else { return }
+                if !selection.contains(ids[index]) {
+                    selection.insert(ids[index])
+                }
             }
+            .onEnded { _ in dragSelectionIDs = [] }
     }
 
     private func toggleSelecting() {
@@ -594,16 +612,20 @@ struct MatchView: View {
                 }
                 .disabled(selection.isEmpty || isBusy)
                 .accessibilityIdentifier("match-noise-iso")
-                .accessibilityLabel("إزالة نويز جماعية حسب ISO كل صورة")
+                .accessibilityLabel("نويز تلقائي جماعي: كل صورة حسب ISO أو تحليلها")
                 Button { applyAutoToSelection() } label: {
-                    selectionLabel("أوتو", icon: "sparkles")
-                        .font(.subheadline)
+                    selectionLabel(isCompact ? "تلقائي للكل"
+                                             : "تعديل تلقائي للكل",
+                                   icon: "sparkles")
+                        .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
+                .foregroundStyle(WaslaTheme.accent)
                 .disabled(selection.isEmpty || isBusy)
-                .accessibilityLabel("تطبيق أوتو على المحدد")
+                .accessibilityIdentifier("match-auto-all")
+                .accessibilityLabel("تعديل تلقائي للكل: كل صورة محددة تتعدل حسب الإعدادات المناسبة لها")
                 Button { showPasteGroups = true } label: {
                     selectionLabel("لصق", icon: "doc.on.clipboard")
                         .font(.subheadline)
@@ -797,7 +819,8 @@ struct MatchView: View {
 
     @ViewBuilder
     private func cellThumbnail(_ record: PhotoRecord) -> some View {
-        if let data = thumbnails[record.id], let ui = UIImage(data: data) {
+        if let data = thumbnails[record.id],
+           let ui = ThumbnailImageCache.image(id: record.id, data: data) {
             Image(uiImage: ui)
                 .resizable()
                 .scaledToFill()
@@ -1139,7 +1162,7 @@ struct MatchView: View {
                         editJSON: (try? JSONEncoder().encode(EditSettings())) ?? Data())
                     modelContext.insert(record)
                     if saveContext() {
-                        if let thumb = file.thumbnail { thumbnails[file.id] = thumb }
+                        if let thumb = file.thumbnail { setThumbnail(id: file.id, data: thumb) }
                         if file.hasPreview { tally.recordSuccess() } else { tally.recordSkipped() }
                     } else {
                         modelContext.delete(record)
@@ -1240,6 +1263,9 @@ struct MatchView: View {
             for id in ids {
                 if let data = try? Data(contentsOf: StorageLayout.thumbnailCacheURL(photoID: id)) {
                     result[id] = data
+                    // فك مصغر هنا في الخلفية حتى لا تفك الخلية
+                    // شيئًا أثناء التمرير.
+                    ThumbnailImageCache.store(id: id, data: data)
                 }
             }
             return result
@@ -1351,7 +1377,7 @@ struct MatchView: View {
                 ImageEditor.thumbnailData(data: preview, edit: edit)
             }.value
             guard let thumbnail else { return }
-            thumbnails[id] = thumbnail
+            setThumbnail(id: id, data: thumbnail)
             Task.detached(priority: .background) {
                 _ = try? StorageLayout.ensureDirectory(StorageLayout.thumbnailCache())
                 try? thumbnail.write(to: StorageLayout.thumbnailCacheURL(photoID: id), options: [.atomic])
@@ -1385,7 +1411,7 @@ struct MatchView: View {
                 record.verificationRaw = (thumbnail != nil
                     ? PhotoItem.Verification.ok : .needsReview).rawValue
                 if let thumbnail {
-                    thumbnails[record.id] = thumbnail
+                    setThumbnail(id: record.id, data: thumbnail)
                     writeThumbnailCache(id: record.id, data: thumbnail)
                 }
                 if thumbnail != nil { tally.recordSuccess() } else { tally.recordFailure() }
@@ -1403,13 +1429,26 @@ struct MatchView: View {
             var tally = OperationTally()
             for (index, record) in targets.enumerated() {
                 guard isCurrent(generation) else { return }
-                progressText = "أوتو: \(index + 1) من \(targets.count)"
+                progressText = "تعديل تلقائي: \(index + 1) من \(targets.count)"
                 let id = record.id, path = record.relativePath
                 let format = record.format, iso = record.iso
+                let currentEdit = record.edit
                 let outcome = await Task.detached(priority: .userInitiated) { () -> (EditSettings, Data?)? in
                     guard let preview = Self.loadPreview(recordID: id, relativePath: path, format: format)
                     else { return nil }
-                    let edit = AutoEnhance.analyze(data: preview, iso: iso)
+                    // كل صورة بإعداداتها المناسبة لها وحدها:
+                    // تحليل إضاءة/لون + نويز ISO/تحليلها،
+                    // لا نسخ وصفة صورة على الباقي. قصّ المصور
+                    // وقناعه الحاليان لا يُدهسان.
+                    var edit = AutoEnhance.analyze(data: preview, iso: iso)
+                    edit.crop = currentEdit.crop
+                    edit.maskEnabled = currentEdit.maskEnabled
+                    edit.maskInverted = currentEdit.maskInverted
+                    edit.maskExposure = currentEdit.maskExposure
+                    edit.maskShadows = currentEdit.maskShadows
+                    edit.maskClarity = currentEdit.maskClarity
+                    edit.maskBackgroundNoise =
+                        currentEdit.maskBackgroundNoise
                     return (edit, ImageEditor.thumbnailData(data: preview, edit: edit))
                 }.value
                 guard isCurrent(generation) else { return }
@@ -1418,11 +1457,11 @@ struct MatchView: View {
                     continue
                 }
                 record.edit = outcome.0
-                record.appliedPresetName = "أوتو"
+                record.appliedPresetName = "تعديل تلقائي"
                 record.verificationRaw = (outcome.1 != nil
                     ? PhotoItem.Verification.ok : .needsReview).rawValue
                 if let thumbnail = outcome.1 {
-                    thumbnails[record.id] = thumbnail
+                    setThumbnail(id: record.id, data: thumbnail)
                     writeThumbnailCache(id: record.id, data: thumbnail)
                     tally.recordSuccess()
                 } else {
@@ -1430,7 +1469,7 @@ struct MatchView: View {
                 }
                 _ = saveContext()
             }
-            statusMessage = tally.summary(action: "الأوتو")
+            statusMessage = tally.summary(action: "التعديل التلقائي للكل")
             finishOperation(generation: generation)
         }
     }
@@ -1466,7 +1505,7 @@ struct MatchView: View {
                 record.verificationRaw = (thumbnail != nil
                     ? PhotoItem.Verification.ok : .needsReview).rawValue
                 if let thumbnail {
-                    thumbnails[record.id] = thumbnail
+                    setThumbnail(id: record.id, data: thumbnail)
                     writeThumbnailCache(id: record.id, data: thumbnail)
                     tally.recordSuccess()
                 } else {
@@ -1479,9 +1518,9 @@ struct MatchView: View {
         }
     }
 
-    /// إزالة نويز جماعية حسب ISO كل صورة على حدة (المرحلة 05):
-    /// قوة مقترحة من أيزو الصورة نفسها، وISO يُقرأ من EXIF إن
-    /// غاب من السجل، ومن لا ISO له يُتخطى ويُعدّ بصراحة.
+    /// نويز تلقائي جماعي لكل صورة على حدة: قوة من ISO الصورة
+    /// نفسها (يُقرأ من EXIF إن غاب من السجل)، ومن لا ISO له
+    /// يُقدَّر نويزه من تحليل صورته — لا تخطي ولا تعطيل.
     /// بقية تعديلات كل صورة محفوظة — تُمس قيم النويز فقط.
     private func applyNoiseToSelection() {
         let generation = beginOperation()
@@ -1490,11 +1529,11 @@ struct MatchView: View {
             var tally = OperationTally()
             for (index, record) in targets.enumerated() {
                 guard isCurrent(generation) else { return }
-                progressText = "نويز حسب ISO: \(index + 1) من \(targets.count)"
+                progressText = "نويز تلقائي: \(index + 1) من \(targets.count)"
                 let id = record.id, path = record.relativePath
                 let format = record.format, knownISO = record.iso
                 let currentEdit = record.edit
-                let outcome = await Task.detached(priority: .userInitiated) { () -> (edit: EditSettings, iso: Int, thumbnail: Data?)? in
+                let outcome = await Task.detached(priority: .userInitiated) { () -> (edit: EditSettings, iso: Int?, thumbnail: Data?)? in
                     let preview = Self.loadPreview(recordID: id, relativePath: path, format: format)
                     var iso = knownISO
                     if iso == nil {
@@ -1503,8 +1542,8 @@ struct MatchView: View {
                             originalURL: StorageLayout.absoluteURL(relativePath: path),
                             fallbackISO: nil)?.iso
                     }
-                    guard let suggestion = NoiseCurve.suggested(iso: iso),
-                          let iso else { return nil }
+                    guard let suggestion = NoiseEstimator.suggestion(
+                        iso: iso, data: preview) else { return nil }
                     let edit = NoiseCurve.applying(suggestion, to: currentEdit)
                     let thumbnail = preview.flatMap {
                         ImageEditor.thumbnailData(data: $0, edit: edit)
@@ -1517,11 +1556,13 @@ struct MatchView: View {
                     continue
                 }
                 record.edit = outcome.edit
-                if record.iso == nil { record.iso = outcome.iso }
+                if record.iso == nil, let iso = outcome.iso {
+                    record.iso = iso
+                }
                 record.verificationRaw = (outcome.thumbnail != nil
                     ? PhotoItem.Verification.ok : .needsReview).rawValue
                 if let thumbnail = outcome.thumbnail {
-                    thumbnails[record.id] = thumbnail
+                    setThumbnail(id: record.id, data: thumbnail)
                     writeThumbnailCache(id: record.id, data: thumbnail)
                     tally.recordSuccess()
                 } else {
@@ -1529,8 +1570,7 @@ struct MatchView: View {
                 }
                 _ = saveContext()
             }
-            statusMessage = tally.summary(action: "نويز حسب ISO")
-                + " (المتخطى: ISO غير معروف)"
+            statusMessage = tally.summary(action: "النويز التلقائي")
             finishOperation(generation: generation)
         }
     }
@@ -1568,7 +1608,7 @@ struct MatchView: View {
                 record.verificationRaw = (thumbnail != nil
                     ? PhotoItem.Verification.ok : .needsReview).rawValue
                 if let thumbnail {
-                    thumbnails[record.id] = thumbnail
+                    setThumbnail(id: record.id, data: thumbnail)
                     writeThumbnailCache(id: record.id, data: thumbnail)
                     tally.recordSuccess()
                 } else {
@@ -1579,6 +1619,13 @@ struct MatchView: View {
             statusMessage = tally.summary(action: "لصق الإعدادات")
             finishOperation(generation: generation)
         }
+    }
+
+    /// تعيين مصغرة مع تحديث كاش الصور المفكوكة أولًا حتى
+    /// تعرض الخلية الجديدة فورًا دون فك على الخيط الرئيسي.
+    private func setThumbnail(id: UUID, data: Data) {
+        ThumbnailImageCache.store(id: id, data: data)
+        thumbnails[id] = data
     }
 
     private func writeThumbnailCache(id: UUID, data: Data) {
@@ -2145,5 +2192,21 @@ struct GalleryImportFile: Transferable {
             "\(UUID().uuidString)-\(received.file.lastPathComponent)")
         try FileManager.default.copyItem(at: received.file, to: destination)
         return GalleryImportFile(url: destination)
+    }
+}
+
+
+/// يركّب إيماءة تحديد بالسحب في وضع التحديد فقط حتى لا
+/// تنافس تمرير الشبكة في الوضع العادي.
+private struct DragSelectionModifier<G: Gesture>: ViewModifier {
+    let isSelecting: Bool
+    let gesture: G
+
+    func body(content: Content) -> some View {
+        if isSelecting {
+            content.simultaneousGesture(gesture)
+        } else {
+            content
+        }
     }
 }

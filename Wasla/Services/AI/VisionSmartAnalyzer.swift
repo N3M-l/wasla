@@ -15,10 +15,16 @@ enum VisionSmartAnalyzer {
     static func analyze(data: Data, iso: Int?) -> SmartAnalysis? {
         guard let cg = downscaledImage(data: data, maxPixel: 1024)
         else { return nil }
-        return analyze(cgImage: cg, iso: iso)
+        // بلا ISO: تقدير نويز من نسخة أقرب للأصل (1600px)
+        // لأن تصغير 1024 يخفف النويز فيقلل التقدير.
+        let estimate = iso == nil ? NoiseEstimator.estimate(data: data)
+            : nil
+        return analyze(cgImage: cg, iso: iso, noiseEstimate: estimate)
     }
 
-    static func analyze(cgImage: CGImage, iso: Int?) -> SmartAnalysis {
+    static func analyze(cgImage: CGImage, iso: Int?,
+                        noiseEstimate: NoiseCurve.Suggestion? = nil)
+        -> SmartAnalysis {
         var analysis = SmartAnalysis()
         analysis.stats = stats(from: cgImage)
         analysis.perceptualHash = perceptualHash(from: cgImage)
@@ -70,7 +76,10 @@ enum VisionSmartAnalyzer {
 
         let decision = SmartSortLogic.autoDecision(
             stats: analysis.stats, iso: iso,
-            horizonDegrees: analysis.horizonDegrees)
+            horizonDegrees: analysis.horizonDegrees,
+            noiseEstimate: noiseEstimate
+                ?? (iso == nil
+                    ? NoiseEstimator.estimate(cgImage: cgImage) : nil))
         analysis.suggestedEdit = decision.edit
         analysis.autoConfidence = decision.confidence
         analysis.findings = decision.findings

@@ -99,7 +99,18 @@ struct EditorView: View {
     @State private var filmstripItems: [EditorFilmstripItem]
     @State private var isSwitching = false
     @State private var renderTask: Task<Void, Never>?
+    /// مهمة الرسم الخلفية نفسها قابلة للإلغاء: إلغاء مهمة
+    /// الانتظار وحده كان يترك رسومًا قديمة تتراكم على GPU
+    /// أثناء سحب المنزلق فتقطّع التمرير والسحب معًا.
+    @State private var renderWorkTask:
+        Task<(UIImage?, HistogramData), Never>?
     @State private var renderGeneration = 0
+    @State private var isSliderDragging = false
+    /// نسخة معاينة مصغرة 1600px تُجهز مرة عند الفتح: الرسم
+    /// أثناء السحب لا يفك الملف الكامل كل حركة.
+    @State private var previewSourceData: Data?
+    /// تقدير نويز من تحليل الصورة عند غياب ISO.
+    @State private var noiseEstimate: NoiseCurve.Suggestion?
     @State private var autoTask: Task<Void, Never>?
     @State private var isAnalyzing = false
     @State private var isExporting = false
@@ -227,6 +238,7 @@ struct EditorView: View {
         .onChange(of: photo.edit) { rerender() }
         .onDisappear {
             renderTask?.cancel()
+            renderWorkTask?.cancel()
             autoTask?.cancel()
             // «تم» والمسح للإغلاق على السواء: آخر حالة تعديل
             // تُحفظ هنا مباشرة، لا عبر نسخة عند الشاشة الأم.
@@ -527,11 +539,6 @@ struct EditorView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(isCompact ? 0 : 14)
-            .overlay {
-                PencilInteractionView(
-                    onDoubleTap: { showOriginal.toggle() },
-                    onSqueeze: { panelsHidden.toggle() })
-            }
 
             VStack {
                 HStack {
@@ -1146,10 +1153,17 @@ struct EditorView: View {
     /// بداية السحب تحفظ لقطة، ونهايته تدفعها في مكدس التراجع.
     private func sliderEditingChanged(_ editing: Bool) {
         if editing {
+            isSliderDragging = true
             dragStart = currentSnapshot
-        } else if let start = dragStart {
-            history.record(before: start, current: currentSnapshot)
-            dragStart = nil
+        } else {
+            isSliderDragging = false
+            if let start = dragStart {
+                history.record(before: start, current: currentSnapshot)
+                dragStart = nil
+            }
+            // إفلات المنزلق: رسم كامل 1600px بجودة الوصفة
+            // بعد معاينة السحب المخفضة.
+            rerender()
         }
     }
 
@@ -1187,13 +1201,15 @@ struct EditorView: View {
         .accessibilityIdentifier("editor-noise-mode")
     }
 
-    /// قوة مقترحة من ISO هذه الصورة — زر يطبقها ويدخل التراجع،
-    /// وISO مجهول يعني نصًا صريحًا وزرًا معطّلًا لا تخمين.
+    /// نويز تلقائي يعمل دائمًا: من ISO الصورة إن عُرف، وإلا
+    /// من تحليل ضوضائها نفسها — لا زر معطّل لغياب ISO.
     private var suggestedNoiseRow: some View {
         let suggestion = NoiseCurve.suggested(iso: photo.iso ?? exif?.iso)
+            ?? noiseEstimate
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("المقترح من ISO")
+                Text(suggestion?.source == .imageAnalysis
+                     ? "المقترح من تحليل الصورة" : "المقترح من ISO")
                     .font(.subheadline)
                     .lineLimit(1)
                 Text(suggestionText(suggestion))
@@ -1220,16 +1236,22 @@ struct EditorView: View {
             .opacity(suggestion == nil ? 0.35 : 1)
             .disabled(suggestion == nil)
             .accessibilityIdentifier("editor-noise-suggested")
-            .accessibilityLabel("تطبيق قوة النويز المقترحة من ISO")
+            .accessibilityLabel("تطبيق النويز التلقائي المقترح")
         }
     }
 
     private func suggestionText(_ suggestion: NoiseCurve.Suggestion?) -> String {
-        guard let suggestion, let iso = photo.iso ?? exif?.iso else {
-            return "ISO غير معروف في هذا الملف"
+        guard let suggestion else {
+            return "جارٍ تحليل ضوضاء الصورة…"
         }
-        return "ISO \(iso) — إضاءة \(Int(suggestion.luminance.rounded()))"
+        let values = "إضاءة \(Int(suggestion.luminance.rounded()))"
             + "، لون \(Int(suggestion.color.rounded()))"
+        switch suggestion.source {
+        case .iso(let iso):
+            return "ISO \(iso) — \(values)"
+        case .imageAnalysis:
+            return "لا ISO في الملف — قُدّرت من الصورة: \(values)"
+        }
     }
 
     /// معاينة قصّة بكسلات أصلية 100% لفحص النويز فعليًا.
@@ -1738,7 +1760,12 @@ struct EditorView: View {
     /// تجهيز الصورة الحالية: أصل قبل/بعد، EXIF حقيقي من الملف،
     /// ثم رسم المعاينة المعدّلة.
     private func loadCurrentPhoto() {
-        original = photo.previewData.flatMap { UIImage(data: $0) }
+        // لا فك كامل الدقة على الخيط الرئيسي عند الفتح:
+        // الأصل المعروض ومصدر رسم المعاينة نسخة 1600px
+        // تُجهز في الخلفية، والتصدير من الأصل الكامل دائمًا.
+        original = nil
+        previewSourceData = nil
+        noiseEstimate = nil
         rendered = nil
         histogram = HistogramData()
         exif = nil
@@ -1747,6 +1774,28 @@ struct EditorView: View {
         let previewData = photo.previewData
         let originalURL = photo.originalURL
         let fallbackISO = photo.iso
+        if let previewData {
+            Task { @MainActor in
+                let prepared = await Task.detached(priority: .userInitiated) {
+                    () -> (UIImage?, Data?, NoiseCurve.Suggestion?) in
+                    let image = ThumbnailImageCache.decode(
+                        data: previewData, maxPixel: 1600)
+                    let sourceData = image?.jpegData(
+                        compressionQuality: 0.92)
+                    let estimate = fallbackISO == nil
+                        ? NoiseEstimator.estimate(data: previewData)
+                        : nil
+                    return (image, sourceData, estimate)
+                }.value
+                guard photo.id == photoID else { return }
+                original = prepared.0
+                previewSourceData = prepared.1
+                noiseEstimate = prepared.2
+                if photo.edit.isNeutral, let image = prepared.0 {
+                    rendered = image
+                }
+            }
+        }
         Task { @MainActor in
             let loaded = await Task.detached(priority: .utility) {
                 PhotoExif.read(previewData: previewData,
@@ -1779,9 +1828,10 @@ struct EditorView: View {
     /// الهيستوغرام يُحسب من نفس الصورة المعروضة في نفس المهمة.
     private func rerender() {
         renderTask?.cancel()
+        renderWorkTask?.cancel()
         renderGeneration += 1
         let generation = renderGeneration
-        guard let data = photo.previewData else {
+        guard let data = previewSourceData ?? photo.previewData else {
             rendered = nil
             histogram = HistogramData()
             return
@@ -1810,23 +1860,39 @@ struct EditorView: View {
             }
             return
         }
+        let dragging = isSliderDragging
         renderTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 80_000_000)
+            // دمج حركات السحب المتتابعة: انتظار أقصر أثناء
+            // السحب لاستجابة فورية بمعاينة مخفضة.
+            try? await Task.sleep(
+                nanoseconds: dragging ? 30_000_000 : 80_000_000)
             guard !Task.isCancelled, generation == renderGeneration
             else { return }
-            let result = await Task.detached(priority: .userInitiated) {
+            let work = Task.detached(priority: .userInitiated) {
                 () -> (UIImage?, HistogramData) in
-                let image = ImageEditor.renderPreview(data: data, edit: edit)
-                return (image,
-                        image.map { Self.histogram(from: $0) }
-                            ?? HistogramData())
-            }.value
+                guard !Task.isCancelled else {
+                    return (nil, HistogramData())
+                }
+                let image = ImageEditor.renderPreview(
+                    data: data, edit: edit,
+                    maxDimension: dragging ? 900 : 1600,
+                    forceFastNoise: dragging)
+                // الهيستوغرام بعد الإفلات فقط: حسابه كل حركة
+                // سحب عمل زائد لا يراه المصور وهو يسحب.
+                let histogram = (!dragging && !Task.isCancelled)
+                    ? (image.map { Self.histogram(from: $0) }
+                       ?? HistogramData())
+                    : HistogramData()
+                return (image, histogram)
+            }
+            renderWorkTask = work
+            let result = await work.value
             guard !Task.isCancelled, generation == renderGeneration
             else { return }
             if let image = result.0 {
                 rendered = image
-                histogram = result.1
-            } else {
+                if !dragging { histogram = result.1 }
+            } else if !dragging {
                 errorMessage = WaslaError.renderFailed(name: name)
                     .errorDescription
             }
@@ -1877,7 +1943,9 @@ struct EditorView: View {
                     }
                 }
             }
-            Text("يُطبق على وصفة التعديل فقط، الأصل لا يُمس، والتراجع متاح.")
+            Text(photo.iso == nil
+                 ? "يشمل نويزًا مقدّرًا من تحليل الصورة لعدم وجود ISO. يُطبق على الوصفة فقط، الأصل لا يُمس، والتراجع متاح."
+                 : "يشمل نويزًا حسب ISO الصورة. يُطبق على الوصفة فقط، الأصل لا يُمس، والتراجع متاح.")
                 .font(.caption)
                 .foregroundStyle(WaslaTheme.textSecondary)
             HStack(spacing: 10) {
@@ -2144,7 +2212,8 @@ private struct EditorFilmstripBar: View {
             ZStack {
                 WaslaTheme.panelElevated
                 if let data = item.thumbnailData,
-                   let image = UIImage(data: data) {
+                   let image = ThumbnailImageCache.image(
+                       id: item.id, data: data) {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
