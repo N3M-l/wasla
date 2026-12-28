@@ -94,7 +94,22 @@ final class WaslaUITests: XCTestCase {
             let overflow = app.descendants(matching: .any)["match-overflow"].firstMatch
             XCTAssertTrue(overflow.waitForExistence(timeout: 5),
                           "قائمة الفيض يجب أن تظهر على الآيفون")
-            XCTAssertTrue(overflow.isHittable)
+            // على iOS 18 حوار الاستيراد ورقة سفلية بزر إلغاء،
+            // وطبقة إغلاقها تبقى فوق الشريط لحظات بعد اختفاء
+            // أزرارها من الشجرة فيكون الزر موجودًا غير قابل
+            // للضغط مؤقتًا. ننتظر قابليته فعلًا (نفس التأكيد،
+            // بمهلة) بدل فحص لحظي أثناء حركة الإغلاق.
+            let overflowHittable = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "isHittable == true"),
+                object: overflow)
+            XCTAssertEqual(XCTWaiter().wait(for: [overflowHittable],
+                                            timeout: 5),
+                           .completed,
+                           "قائمة الفيض يجب أن تصير قابلة للضغط")
+            XCTAssertTrue(app.frame.contains(
+                CGPoint(x: overflow.frame.midX,
+                        y: overflow.frame.midY)),
+                          "قائمة الفيض داخل حدود الشاشة")
             overflow.tap()
             XCTAssertTrue(app.buttons["مشاركة المحدد"].firstMatch
                 .waitForExistence(timeout: 5),
@@ -362,11 +377,28 @@ extension WaslaUITests {
     /// تمرير حتى يصير العنصر قابلًا للضغط: تبويبات آيفون
     /// أفقية أسفل الصورة، وأقسام آيباد عمودية في لوحتها —
     /// دون سحب الصورة نفسها فيتبدل موضعها.
+    /// قابل للضغط دون أن يسجّل XCTest فشلًا: فحص isHittable
+    /// على عنصر إطاره خارج الشاشة (تبويب لم يُمرَّر إليه بعد
+    /// في شريط أفقي) يفشل بذاته «Activation point invalid»
+    /// حتى لو كان الزر سليمًا ويُكشف بالتمرير كما يفعل
+    /// المصور. نفحص تقاطع الإطار مع الشاشة أولًا.
+    private func safelyHittable(_ app: XCUIApplication,
+                                _ element: XCUIElement) -> Bool {
+        guard element.exists else { return false }
+        let frame = element.frame
+        guard frame.width > 0, frame.height > 0,
+              app.frame.intersects(frame),
+              app.frame.contains(CGPoint(x: frame.midX,
+                                         y: frame.midY))
+        else { return false }
+        return element.isHittable
+    }
+
     private func scrollUntilHittable(_ app: XCUIApplication,
                                      _ element: XCUIElement,
-                                     attempts: Int = 5) -> Bool {
+                                     attempts: Int = 8) -> Bool {
         for attempt in 0..<attempts {
-            if element.exists && element.isHittable { return true }
+            if safelyHittable(app, element) { return true }
             if element.exists && element.frame.width > 180 {
                 // لوحة جانبية: اسحب داخلها لأعلى/لأسفل بالتناوب
                 let from = CGVector(dx: 0.82, dy: attempt % 2 == 0 ? 0.65 : 0.35)
@@ -376,11 +408,22 @@ extension WaslaUITests {
                            thenDragTo: app.coordinate(
                                withNormalizedOffset: to))
             } else {
-                // شريط تبويبات أفقي
-                let from = CGVector(dx: attempt % 2 == 0 ? 0.75 : 0.25,
-                                    dy: 0.62)
-                let to = CGVector(dx: attempt % 2 == 0 ? 0.25 : 0.75,
-                                  dy: 0.62)
+                // شريط تبويبات أفقي: اسحب على ارتفاع الشريط
+                // الفعلي (من إطار العنصر نفسه، لا نسبة ثابتة قد
+                // تقع على الصورة أو اللوحة فلا يتحرك الشريط)،
+                // وباتجاه يكشف العنصر: في RTL الأقسام اللاحقة
+                // يسار الشاشة فيُسحب يمينًا لكشفها، والعكس.
+                let screen = app.frame
+                let midY = element.exists
+                    ? min(max(element.frame.midY / screen.height,
+                              0.1), 0.9)
+                    : 0.62
+                let revealLeft = !element.exists
+                    || element.frame.midX < screen.midX
+                let from = CGVector(dx: revealLeft ? 0.25 : 0.75,
+                                    dy: midY)
+                let to = CGVector(dx: revealLeft ? 0.75 : 0.25,
+                                  dy: midY)
                 app.coordinate(withNormalizedOffset: from)
                     .press(forDuration: 0.05,
                            thenDragTo: app.coordinate(
@@ -388,7 +431,7 @@ extension WaslaUITests {
             }
             Thread.sleep(forTimeInterval: 0.4)
         }
-        return element.exists && element.isHittable
+        return safelyHittable(app, element)
     }
 
     func testSeededLibraryEditorAndExportSheet() {
@@ -444,7 +487,7 @@ extension WaslaUITests {
         }
         // البصريات بمفتاحين مفعّلين يعملان
         let opticsTab = app.buttons["editor-section-optics"].firstMatch
-        if opticsTab.exists && opticsTab.isHittable {
+        if scrollUntilHittable(app, opticsTab) {
             opticsTab.tap()
             for identifier in ["editor-remove-chromatic",
                                "editor-lens-correction"] {
