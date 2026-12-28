@@ -88,8 +88,14 @@ struct EditorView: View {
     @State private var original: UIImage?
     @State private var histogram = HistogramData()
     @State private var exif: PhotoExif?
-    @State private var showOriginal = false
+    /// مقارنة مقسومة قبل/بعد بمقبض سحب (زر الشريط العلوي).
+    @State private var compareSplit = false
+    @State private var splitFraction: Double = 0.5
+    /// ضغط مطوّل على الصورة: الأصل أثناء الضغط فقط.
     @State private var pressOriginal = false
+    /// «قبل» مؤطر بنفس قص/استقامة «بعد» (هندسة فقط).
+    @State private var originalFramed: UIImage?
+    @State private var originalFramedKey: String?
     @State private var tool: Tool = .edit
     @State private var section: Section = .light
     @State private var expandedSection: Section? = .light
@@ -425,10 +431,13 @@ struct EditorView: View {
 
     private var beforeAfterButton: some View {
         WaslaIconButton(icon: "rectangle.split.2x1",
-                        label: showOriginal ? "عرض بعد التعديل" : "عرض قبل التعديل",
-                        isSelected: showOriginal,
+                        label: compareSplit
+                            ? "إغلاق مقارنة قبل وبعد"
+                            : "مقارنة قبل وبعد",
+                        isSelected: compareSplit,
                         isDisabled: original == nil) {
-            showOriginal.toggle()
+            compareSplit.toggle()
+            if compareSplit { ensureOriginalFramed() }
         }
         .accessibilityIdentifier("editor-before-after")
     }
@@ -496,23 +505,92 @@ struct EditorView: View {
 
     // MARK: - الصورة وقبل/بعد
 
-    private var displayOriginal: Bool { showOriginal || pressOriginal }
+    /// مفتاح هندسة «قبل»: يتغير فقط مع القص/الاستقامة.
+    private var geometryKey: String {
+        let c = photo.edit.crop
+        return "\(photo.id)|\(c.x)|\(c.y)|\(c.width)|\(c.height)"
+            + "|\(c.quarterTurns)|\(c.flipHorizontal)"
+            + "|\(c.flipVertical)|\(photo.edit.straighten)"
+    }
+
+    /// تجهيز «قبل» بنفس إطار «بعد» (قص/استقامة/قلب فقط،
+    /// بلا أي تعديل لون) في الخلفية، مرة لكل هندسة.
+    private func ensureOriginalFramed() {
+        let key = geometryKey
+        guard originalFramedKey != key,
+              let data = previewSourceData ?? photo.previewData
+        else { return }
+        originalFramedKey = key
+        let geometry = photo.edit.geometryOnly
+        let photoID = photo.id
+        Task { @MainActor in
+            let image = await Task.detached(priority: .userInitiated) {
+                ImageEditor.renderPreview(data: data, edit: geometry,
+                                          maxDimension: 1600)
+            }.value
+            guard photo.id == photoID, geometryKey == key else { return }
+            if let image { originalFramed = image }
+        }
+    }
+
+    private func compareLabel(_ text: String,
+                              identifier: String) -> some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(.black.opacity(0.55), in: Capsule())
+            .accessibilityIdentifier(identifier)
+            .accessibilityLabel(text)
+    }
+
+    /// مستطيل الصورة الملائم داخل المساحة (نفسه لقبل وبعد).
+    private func fittedRect(in size: CGSize,
+                            aspect: CGFloat) -> CGRect {
+        guard aspect > 0, size.width > 0, size.height > 0 else {
+            return CGRect(origin: .zero, size: size)
+        }
+        var width = size.width
+        var height = width / aspect
+        if height > size.height {
+            height = size.height
+            width = height * aspect
+        }
+        return CGRect(x: (size.width - width) / 2,
+                      y: (size.height - height) / 2,
+                      width: width, height: height)
+    }
 
     private var imageArea: some View {
-        ZStack(alignment: .bottom) {
-            Group {
-                if displayOriginal, let original {
-                    Image(uiImage: original)
-                        .resizable()
-                        .scaledToFit()
-                } else if let rendered {
+        GeometryReader { geometry in
+            let pad: CGFloat = isCompact ? 0 : 14
+            let area = CGSize(
+                width: max(1, geometry.size.width - pad * 2),
+                height: max(1, geometry.size.height - pad * 2))
+            let reference = rendered ?? originalFramed ?? original
+            let aspect = reference.map {
+                $0.size.width / max(1, $0.size.height)
+            } ?? 1.5
+            var rect = fittedRect(in: area, aspect: aspect)
+            rect.origin.x += pad
+            rect.origin.y += pad
+            let splitX = rect.minX + rect.width
+                * CGFloat(min(0.95, max(0.05, splitFraction)))
+            ZStack(alignment: .topLeading) {
+                Color.black
+                if let rendered {
                     Image(uiImage: rendered)
                         .resizable()
-                        .scaledToFit()
+                        .frame(width: rect.width, height: rect.height)
+                        .position(x: rect.midX, y: rect.midY)
                 } else if let original {
                     Image(uiImage: original)
                         .resizable()
                         .scaledToFit()
+                        .frame(width: area.width, height: area.height)
+                        .position(x: geometry.size.width / 2,
+                                  y: geometry.size.height / 2)
                 } else if photo.previewData == nil {
                     VStack(spacing: 10) {
                         Image(systemName: "photo.badge.exclamationmark")
@@ -524,10 +602,9 @@ struct EditorView: View {
                     }
                     .foregroundStyle(WaslaTheme.textSecondary)
                     .padding(24)
+                    .frame(width: geometry.size.width,
+                           height: geometry.size.height)
                 } else {
-                    // عنصر ثابت لا مؤشر دوران: الدوران اللانهائي
-                    // حركة متكررة تمنع خمول الواجهة (واختباراتها)
-                    // ما دام ظاهرًا، والتجهيز هنا لحظي أصلًا.
                     VStack(spacing: 10) {
                         Image(systemName: "photo")
                             .font(.system(size: 36, weight: .light))
@@ -535,12 +612,72 @@ struct EditorView: View {
                             .font(.caption)
                     }
                     .foregroundStyle(WaslaTheme.textSecondary)
+                    .frame(width: geometry.size.width,
+                           height: geometry.size.height)
                 }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(isCompact ? 0 : 14)
-
-            VStack {
+                // «قبل» بنفس الإطار تمامًا: مقسومة يسار المقبض
+                // في المقارنة، وكاملة أثناء الضغط المطوّل.
+                if (compareSplit || pressOriginal),
+                   let before = originalFramed {
+                    Image(uiImage: before)
+                        .resizable()
+                        .frame(width: rect.width, height: rect.height)
+                        .position(x: rect.midX, y: rect.midY)
+                        .mask(alignment: .topLeading) {
+                            Rectangle()
+                                .frame(
+                                    width: pressOriginal
+                                        ? geometry.size.width
+                                        : splitX,
+                                    height: geometry.size.height)
+                        }
+                        .accessibilityIdentifier("editor-compare-before")
+                }
+                if compareSplit && !pressOriginal {
+                    Rectangle()
+                        .fill(Color.white)
+                        .frame(width: 2, height: rect.height)
+                        .position(x: splitX, y: rect.midY)
+                        .shadow(color: .black.opacity(0.5), radius: 2)
+                    Image(systemName: "arrow.left.and.right")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.black)
+                        .frame(width: 34, height: 34)
+                        .background(.white, in: Circle())
+                        .position(x: splitX, y: rect.midY)
+                        .accessibilityIdentifier("editor-compare-divider")
+                        .accessibilityLabel("مقبض مقارنة قبل وبعد")
+                    compareLabel("قبل",
+                                 identifier: "editor-compare-before-label")
+                        .position(x: rect.minX + 34, y: rect.minY + 20)
+                    compareLabel("بعد",
+                                 identifier: "editor-compare-after-label")
+                        .position(x: rect.maxX - 34, y: rect.minY + 20)
+                } else if pressOriginal {
+                    compareLabel("قبل",
+                                 identifier: "editor-compare-before-label")
+                        .position(x: rect.minX + 34, y: rect.minY + 20)
+                }
+                // شبكة القص لا تتداخل مع المقارنة أبدًا.
+                if tool == .crop && !compareSplit && !pressOriginal {
+                    Path { path in
+                        for step in 1...2 {
+                            let x = rect.minX + rect.width
+                                * CGFloat(step) / 3
+                            let y = rect.minY + rect.height
+                                * CGFloat(step) / 3
+                            path.move(to: CGPoint(x: x, y: rect.minY))
+                            path.addLine(to: CGPoint(x: x,
+                                                     y: rect.maxY))
+                            path.move(to: CGPoint(x: rect.minX, y: y))
+                            path.addLine(to: CGPoint(x: rect.maxX,
+                                                     y: y))
+                        }
+                    }
+                    .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
                 HStack {
                     Text(sourceBadgeText)
                         .font(.caption2.weight(.semibold))
@@ -553,88 +690,71 @@ struct EditorView: View {
                     Spacer(minLength: 4)
                 }
                 .padding(10)
-                Spacer(minLength: 4)
-            }
-            .allowsHitTesting(false)
-            .accessibilityIdentifier("editor-source-badge")
-            .accessibilityLabel(sourceBadgeText)
-            if tool == .crop {
-                // شبكة أثلاث وإطار القص الحالي فوق الصورة
-                GeometryReader { geometry in
-                    let size = geometry.size
-                    let crop = photo.edit.crop
-                    ZStack {
-                        Path { path in
-                            for step in 1...2 {
-                                let x = size.width * CGFloat(step) / 3
-                                let y = size.height * CGFloat(step) / 3
-                                path.move(to: CGPoint(x: x, y: 0))
-                                path.addLine(to: CGPoint(x: x, y: size.height))
-                                path.move(to: CGPoint(x: 0, y: y))
-                                path.addLine(to: CGPoint(x: size.width, y: y))
-                            }
-                        }
-                        .stroke(Color.white.opacity(0.35), lineWidth: 1)
-                        Rectangle()
-                            .strokeBorder(WaslaTheme.accent, lineWidth: 2)
-                            .frame(width: size.width * CGFloat(crop.width),
-                                   height: size.height * CGFloat(crop.height))
-                            .position(
-                                x: size.width
-                                    * CGFloat(crop.x + crop.width / 2),
-                                y: size.height
-                                    * CGFloat(crop.y + crop.height / 2))
-                    }
-                    .environment(\.layoutDirection, .leftToRight)
-                }
                 .allowsHitTesting(false)
-                .accessibilityHidden(true)
+                .accessibilityIdentifier("editor-source-badge")
+                .accessibilityLabel(sourceBadgeText)
+                if isSwitching {
+                    Label("جارٍ تحميل الصورة…", systemImage: "photo")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(12)
+                        .background(.black.opacity(0.55),
+                                    in: RoundedRectangle(cornerRadius: 10))
+                        .position(x: geometry.size.width / 2,
+                                  y: geometry.size.height - 34)
+                        .accessibilityLabel("جارٍ تحميل الصورة")
+                }
             }
-            if displayOriginal {
-                Text("قبل")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(.black.opacity(0.55), in: Capsule())
-                    .padding(.bottom, 12)
-            }
-            if isSwitching {
-                Label("جارٍ تحميل الصورة…", systemImage: "photo")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(12)
-                    .background(.black.opacity(0.55),
-                                in: RoundedRectangle(cornerRadius: 10))
-                    .padding(.bottom, 12)
-                    .accessibilityLabel("جارٍ تحميل الصورة")
-            }
+            .environment(\.layoutDirection, .leftToRight)
+            .contentShape(Rectangle())
+            .gesture(
+                LongPressGesture(minimumDuration: 0.25)
+                    .onChanged { _ in
+                        if !compareSplit {
+                            ensureOriginalFramed()
+                            pressOriginal = true
+                        }
+                    }
+                    .onEnded { _ in pressOriginal = false }
+            )
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard compareSplit else { return }
+                        let fraction = (value.location.x - rect.minX)
+                            / max(1, rect.width)
+                        splitFraction = Double(
+                            min(0.95, max(0.05, fraction)))
+                    }
+            )
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 70)
+                    .onEnded { value in
+                        // تنقل بالسحب بين صور الجلسة، لا أثناء
+                        // مقارنة قبل/بعد حتى لا يتعارض مع المقبض.
+                        guard !compareSplit,
+                              abs(value.translation.width) > 70,
+                              abs(value.translation.height) < 60,
+                              let index = currentIndex else { return }
+                        let next = value.translation.width < 0
+                            ? index + 1 : index - 1
+                        guard filmstripItems.indices.contains(next)
+                        else { return }
+                        switchPhoto(to: filmstripItems[next])
+                    }
+            )
+            .accessibilityHint(
+                "اضغط مطولًا لعرض قبل، أو زر قبل وبعد لمقارنة مقسومة")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
-        .contentShape(Rectangle())
-        .gesture(
-            LongPressGesture(minimumDuration: 0.25)
-                .onChanged { _ in pressOriginal = true }
-                .onEnded { _ in pressOriginal = false }
-        )
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 70)
-                .onEnded { value in
-                    // تنقل بالسحب بين صور الجلسة (آيفون وآيباد):
-                    // سحب لليسار التالية في ترتيب الشريط
-                    guard abs(value.translation.width) > 70,
-                          abs(value.translation.height) < 60,
-                          let index = currentIndex else { return }
-                    let next = value.translation.width < 0
-                        ? index + 1 : index - 1
-                    guard filmstripItems.indices.contains(next) else {
-                        return
-                    }
-                    switchPhoto(to: filmstripItems[next])
-                }
-        )
-        .accessibilityHint("اضغط مطولًا لعرض الصورة قبل التعديل")
+        .onChange(of: geometryKey) { _, _ in
+            if compareSplit || pressOriginal {
+                ensureOriginalFramed()
+            } else {
+                originalFramedKey = nil
+            }
+        }
     }
 
     /// شريط EXIF تحت الصورة (آيباد): قيم حقيقية من الملف فقط،
@@ -1723,7 +1843,7 @@ struct EditorView: View {
             photo = next
             history.reset()
             dragStart = nil
-            showOriginal = false
+            compareSplit = false
             pressOriginal = false
             isSwitching = false
             loadCurrentPhoto()
@@ -1764,6 +1884,8 @@ struct EditorView: View {
         // الأصل المعروض ومصدر رسم المعاينة نسخة 1600px
         // تُجهز في الخلفية، والتصدير من الأصل الكامل دائمًا.
         original = nil
+        originalFramed = nil
+        originalFramedKey = nil
         previewSourceData = nil
         noiseEstimate = nil
         rendered = nil
@@ -1794,6 +1916,8 @@ struct EditorView: View {
                 if photo.edit.isNeutral, let image = prepared.0 {
                     rendered = image
                 }
+                // «قبل» المؤطر جاهز قبل أول ضغطة مقارنة.
+                ensureOriginalFramed()
             }
         }
         Task { @MainActor in

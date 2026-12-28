@@ -55,6 +55,33 @@ final class WaslaTests: XCTestCase {
         XCTAssertFalse(edit.isNeutral)
     }
 
+    /// «قبل» في المقارنة: هندسة فقط بنفس القص والاستقامة،
+    /// وكل تعديلات اللون والإضاءة صفر حتى يطابق الإطار.
+    func testGeometryOnlyKeepsCropAndStraightenOnly() {
+        var edit = EditSettings()
+        edit.exposure = 1.2
+        edit.contrast = 40
+        edit.saturation = -30
+        edit.noiseReduction = 60
+        edit.straighten = 1.4
+        edit.crop.x = 0.1
+        edit.crop.y = 0.05
+        edit.crop.width = 0.8
+        edit.crop.height = 0.9
+        edit.crop.flipHorizontal = true
+        let before = edit.geometryOnly
+        XCTAssertEqual(before.crop, edit.crop)
+        XCTAssertEqual(before.straighten, 1.4)
+        XCTAssertEqual(before.exposure, 0)
+        XCTAssertEqual(before.contrast, 0)
+        XCTAssertEqual(before.saturation, 0)
+        XCTAssertEqual(before.noiseReduction, 0)
+        var expected = EditSettings()
+        expected.crop = edit.crop
+        expected.straighten = 1.4
+        XCTAssertEqual(before, expected)
+    }
+
     func testPresetLibraryIntegrity() {
         XCTAssertEqual(PresetLibrary.all.count, 17)
         let names = PresetLibrary.all.map(\.name)

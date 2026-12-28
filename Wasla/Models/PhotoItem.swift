@@ -148,6 +148,16 @@ struct EditSettings: Equatable, Codable, Sendable {
 
     var curveIsIdentity: Bool { curvePoints == CurvePoint.identity }
 
+    /// هندسة فقط (قص/استقامة/قلب/تدوير) دون أي تعديل لون أو
+    /// إضاءة: وصفة «قبل» في المقارنة حتى يطابق إطارها إطار
+    /// «بعد» تمامًا فلا تقفز الصورة عند التبديل.
+    var geometryOnly: EditSettings {
+        var neutral = EditSettings()
+        neutral.crop = crop
+        neutral.straighten = straighten
+        return neutral
+    }
+
     var isNeutral: Bool { self == EditSettings() }
 }
 

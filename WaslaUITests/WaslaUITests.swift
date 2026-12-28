@@ -375,6 +375,27 @@ extension WaslaUITests {
                       "المحرر يجب أن يفتح بضغطة على الصورة")
         attachScreenshot(of: app, name: "08-editor-seeded")
 
+        // مقارنة قبل/بعد مقسومة: عنوانا الجهتين والمقبض
+        // يظهرون، وإغلاقها يزيلهم فلا يبقى «قبل» على المعدلة.
+        let compare = app.buttons["editor-before-after"].firstMatch
+        XCTAssertTrue(compare.waitForExistence(timeout: 5),
+                      "زر قبل/بعد يجب أن يظهر في المحرر")
+        compare.tap()
+        for identifier in ["editor-compare-before-label",
+                           "editor-compare-after-label",
+                           "editor-compare-divider"] {
+            XCTAssertTrue(
+                app.descendants(matching: .any)[identifier]
+                    .firstMatch.waitForExistence(timeout: 10),
+                "\(identifier) يجب أن يظهر في المقارنة المقسومة")
+        }
+        attachScreenshot(of: app, name: "08b-editor-compare")
+        compare.tap()
+        XCTAssertFalse(
+            app.descendants(matching: .any)[
+                "editor-compare-before-label"].firstMatch.exists,
+            "عنوان قبل يجب أن يختفي بعد إغلاق المقارنة")
+
         // النويز التلقائي يعمل دائمًا: قسم إزالة النويز وزر
         // تطبيقه مفعّل (ISO أو تحليل صورة) لا معطّل.
         let noiseTab = app.buttons["إزالة النويز"].firstMatch
