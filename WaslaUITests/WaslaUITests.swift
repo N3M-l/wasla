@@ -94,23 +94,22 @@ final class WaslaUITests: XCTestCase {
             let overflow = app.descendants(matching: .any)["match-overflow"].firstMatch
             XCTAssertTrue(overflow.waitForExistence(timeout: 5),
                           "قائمة الفيض يجب أن تظهر على الآيفون")
-            // على iOS 18 حوار الاستيراد ورقة سفلية بزر إلغاء،
-            // وطبقة إغلاقها تبقى فوق الشريط لحظات بعد اختفاء
-            // أزرارها من الشجرة فيكون الزر موجودًا غير قابل
-            // للضغط مؤقتًا. ننتظر قابليته فعلًا (نفس التأكيد،
-            // بمهلة) بدل فحص لحظي أثناء حركة الإغلاق.
-            let overflowHittable = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "isHittable == true"),
-                object: overflow)
-            XCTAssertEqual(XCTWaiter().wait(for: [overflowHittable],
-                                            timeout: 5),
-                           .completed,
-                           "قائمة الفيض يجب أن تصير قابلة للضغط")
+            // على iOS 18 يبقى isHittable لقائمة الفيض false
+            // حتى بعد إغلاق حوار الاستيراد وانتظار 5 ثوانٍ
+            // (سجل GitHub: الزر موجود بإطار سليم داخل الشاشة
+            // والفحص يفشل باستمرار)، بينما نجح على iOS 26.
+            // الإثبات الأقوى من وكيل isHittable: لمس مركز
+            // الزر فعليًا كما يفعل المصور وفتح القائمة؛ إن
+            // حجبه شيء فعلًا لن تفتح ويفشل الاختبار بحق.
+            XCTAssertTrue(overflow.frame.width >= 44
+                          && overflow.frame.height >= 44,
+                          "هدف لمس قائمة الفيض أصغر من 44")
             XCTAssertTrue(app.frame.contains(
                 CGPoint(x: overflow.frame.midX,
                         y: overflow.frame.midY)),
                           "قائمة الفيض داخل حدود الشاشة")
-            overflow.tap()
+            overflow.coordinate(
+                withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             XCTAssertTrue(app.buttons["مشاركة المحدد"].firstMatch
                 .waitForExistence(timeout: 5),
                           "مشاركة المحدد يجب أن توجد في قائمة الفيض")
@@ -128,7 +127,16 @@ final class WaslaUITests: XCTestCase {
             let selectAll = app.descendants(matching: .any)["match-select-all"].firstMatch
             XCTAssertTrue(selectAll.waitForExistence(timeout: 5),
                           "شريط أفعال التحديد يجب أن يظهر")
-            XCTAssertTrue(selectAll.isHittable)
+            // الشريط ينزلق من الأسفل عند تفعيل التحديد،
+            // ففحص isHittable اللحظي قد يقع أثناء الحركة.
+            // ننتظر قابليته فعلًا بمهلة (نفس التأكيد).
+            let selectAllHittable = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "isHittable == true"),
+                object: selectAll)
+            XCTAssertEqual(XCTWaiter().wait(for: [selectAllHittable],
+                                            timeout: 5),
+                           .completed,
+                           "زر الكل يجب أن يصير قابلًا للضغط")
             selectButton.tap()
         }
 
