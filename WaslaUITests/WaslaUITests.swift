@@ -479,6 +479,43 @@ extension WaslaUITests {
                 "editor-compare-before-label"].firstMatch.exists,
             "عنوان قبل يجب أن يختفي بعد إغلاق المقارنة")
 
+        // المنزلق يتحرك بسحب فعلي وتتغير قيمته: عيب v7 على
+        // الجهاز (المنزلقات لا تتحرك) لم يكشفه ضغط الأقسام.
+        let lightTab = app.buttons["editor-section-light"].firstMatch
+        XCTAssertTrue(scrollUntilHittable(app, lightTab),
+                      "قسم الإضاءة يجب أن يُفتح")
+        lightTab.tap()
+        let slider = app.descendants(matching: .any)["editor-slider"]
+            .firstMatch
+        XCTAssertTrue(slider.waitForExistence(timeout: 5),
+                      "منزلق التعريض يجب أن يظهر")
+        let valueBefore = slider.value as? String ?? ""
+        let sliderFrame = slider.frame
+        let dragStart = app.coordinate(withNormalizedOffset: CGVector(
+            dx: (sliderFrame.midX) / app.frame.width,
+            dy: sliderFrame.midY / app.frame.height))
+        let dragEnd = app.coordinate(withNormalizedOffset: CGVector(
+            dx: min(0.95, (sliderFrame.midX
+                            + sliderFrame.width * 0.35)
+                     / app.frame.width),
+            dy: sliderFrame.midY / app.frame.height))
+        dragStart.press(forDuration: 0.2, thenDragTo: dragEnd)
+        Thread.sleep(forTimeInterval: 0.8)
+        let valueAfter = slider.value as? String ?? ""
+        XCTAssertNotEqual(valueBefore, valueAfter,
+                          "سحب المنزلق يجب أن يغيّر قيمته "
+                          + "(قبل: \(valueBefore)، بعد: \(valueAfter))")
+        attachScreenshot(of: app, name: "08b2-editor-slider-dragged")
+        // قسم آخر يُضغط ويغيّر المنزلق المعروض (الحرارة)
+        let colorTab = app.buttons["editor-section-color"].firstMatch
+        XCTAssertTrue(scrollUntilHittable(app, colorTab),
+                      "قسم اللون يجب أن يُفتح")
+        colorTab.tap()
+        XCTAssertTrue(
+            app.buttons["editor-subtab-temperature"].firstMatch
+                .waitForExistence(timeout: 5),
+            "ضغط قسم اللون يجب أن يعرض تبويب الحرارة")
+
         // كل قسم يُفتح ويُلتقط: أقسام بأيقونات وتبويبات فرعية
         // بمنزلق واحد كما لايت روم، بلا زر ميت.
         for key in ["light", "color", "effects", "detail",

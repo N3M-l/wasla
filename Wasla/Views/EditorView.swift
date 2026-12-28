@@ -672,6 +672,10 @@ struct EditorView: View {
                 }
                 .scaleEffect(zoomScale)
                 .offset(zoomOffset)
+                // الصورة المكبرة تتجاوز إطارها بصريًا؛ بلا هذا
+                // تسرق لمس اللوحة السفلية والأقسام. الإيماءات
+                // على حاوية منطقة الصورة نفسها لا على الصورة.
+                .allowsHitTesting(false)
                 HStack {
                     Text(sourceBadgeText)
                         .font(.caption2.weight(.semibold))
@@ -727,7 +731,7 @@ struct EditorView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("editor-image-area")
             .contentShape(Rectangle())
-            .gesture(
+            .simultaneousGesture(
                 LongPressGesture(minimumDuration: 0.25)
                     .onChanged { _ in
                         if !compareSplit && zoomScale <= 1.02
@@ -840,6 +844,7 @@ struct EditorView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
+        .clipped()
         .onChange(of: geometryKey) { _, _ in
             if compareSplit || pressOriginal {
                 ensureOriginalFramed()
@@ -3315,11 +3320,15 @@ struct EditorSlider: View {
                 }
                 thumb(width: width)
             }
-            .frame(height: 32)
+            .frame(height: 44)
             .contentShape(Rectangle())
-            .gesture(dragGesture(width: width))
+            // أولوية قصوى: اللوحة داخل ScrollView، وسحبه كان
+            // يسرق لمس المنزلق فلا يتحرك على الجهاز الحقيقي
+            // رغم نجاح ضغطات الأقسام في المحاكي.
+            .highPriorityGesture(dragGesture(width: width))
         }
-        .frame(height: 32)
+        .frame(height: 44)
+        .accessibilityIdentifier("editor-slider")
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)

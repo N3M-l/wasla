@@ -72,7 +72,7 @@ struct CurveEditorView: View {
                             .position(x: CGFloat(pair.element.x) * size.width,
                                       y: (1 - CGFloat(pair.element.y))
                                           * size.height)
-                            .gesture(dragGesture(index: pair.offset,
+                            .highPriorityGesture(dragGesture(index: pair.offset,
                                                  size: size))
                             .accessibilityLabel(
                                 "نقطة منحنى \(pair.offset + 1)")
