@@ -563,9 +563,8 @@ struct EditorView: View {
             let aspect = reference.map {
                 $0.size.width / max(1, $0.size.height)
             } ?? 1.5
-            var rect = fittedRect(in: area, aspect: aspect)
-            rect.origin.x += pad
-            rect.origin.y += pad
+            let rect = fittedRect(in: area, aspect: aspect)
+                .offsetBy(dx: pad, dy: pad)
             let splitX = rect.minX + rect.width
                 * CGFloat(min(0.95, max(0.05, splitFraction)))
             ZStack(alignment: .topLeading) {
