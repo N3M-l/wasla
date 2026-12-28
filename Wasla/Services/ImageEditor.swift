@@ -635,7 +635,11 @@ enum ImageEditor {
                     translationX: -finalExtent.origin.x,
                     y: -finalExtent.origin.y))
         }
-        return image
+        // قص صريح للإطار النهائي: يثبّت الامتداد بعد القلب/
+        // التدوير فلا يرسم createCGImage خارج المحتوى
+        return image.cropped(to: CGRect(
+            x: 0, y: 0,
+            width: finalExtent.width, height: finalExtent.height))
     }
 }
 

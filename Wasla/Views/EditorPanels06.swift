@@ -363,6 +363,9 @@ struct CropPanel: View {
                     .environment(\.layoutDirection, .leftToRight)
             }
         }
+        // contain حتى لا يطغى معرّف الحاوية على معرّفات
+        // أزرار التدوير/القلب داخلها (بناء 13 واجهة)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("editor-crop")
     }
 

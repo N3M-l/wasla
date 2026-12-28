@@ -41,8 +41,9 @@ final class EditorNotes58Tests: XCTestCase {
             bitsPerComponent: 8, bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: 1, y: -1)
+        // ذاكرة سياق البتات صفها الأول أعلى الصورة أصلًا؛
+        // قلب إضافي هنا كان يعكس y فيقرأ الشريط الأخضر
+        // أسفل والتدوير بعكس اتجاهه (بناء 13)
         context.draw(cg, in: CGRect(x: 0, y: 0,
                                     width: width, height: height))
         let px = min(width - 1, max(0, Int(x * Double(width))))

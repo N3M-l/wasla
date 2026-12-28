@@ -46,7 +46,7 @@ workflows:
       - name: Install XcodeGen and generate project
         script: |
           set -o pipefail
-          { which xcodegen || brew install xcodegen; xcodegen generate; ls -la; } 2>&1 | tee build.log
+          { which xcodegen || brew install xcodegen; xcodegen generate; grep -c NAFNetDenoise Wasla.xcodeproj/project.pbxproj; ls -la; } 2>&1 | tee build.log
       - name: Run tests (unit + UI on iPad and iPhone simulators) and export screenshots
         script: |
           set -o pipefail
@@ -102,6 +102,7 @@ workflows:
           echo "--- Info.plist permissions in IPA ---"
           /usr/libexec/PlistBuddy -c "Print" Payload/Wasla.app/Info.plist | grep -E "UsageDescription|Bonjour|Localizations|MultipleScenes|CFBundleShortVersion|CFBundleVersion" || true
           test -f Payload/Wasla.app/PrivacyInfo.xcprivacy && echo "PrivacyInfo.xcprivacy present"
+          test -d Payload/Wasla.app/NAFNetDenoise.mlmodelc && echo "NAFNetDenoise.mlmodelc present in IPA"
     artifacts:
       - Wasla-unsigned.ipa
       - sha256.txt

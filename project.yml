@@ -18,9 +18,12 @@ targets:
         excludes:
           - "Info.plist"
           - "Resources/**"
-    resources:
+      # XcodeGen لا يعرف مفتاح resources على مستوى الهدف
+      # فيتجاهله بصمت (بناء 13: النموذج لم يُنسخ للحزمة).
+      # النموذج مصدر يُترجم إلى mlmodelc، والترخيص مورد.
       - path: Wasla/Resources/NAFNetDenoise.mlpackage
       - path: Wasla/Resources/NAFNet-LICENSE.txt
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.numan.wasla
