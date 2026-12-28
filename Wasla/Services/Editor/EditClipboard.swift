@@ -53,6 +53,7 @@ enum EditClipboard {
             result.maskShadows = source.maskShadows
             result.maskClarity = source.maskClarity
             result.maskBackgroundNoise = source.maskBackgroundNoise
+            result.masks = source.masks
         }
         if groups.contains(.detail) {
             result.sharpness = source.sharpness

@@ -1449,6 +1449,7 @@ struct MatchView: View {
                     edit.maskClarity = currentEdit.maskClarity
                     edit.maskBackgroundNoise =
                         currentEdit.maskBackgroundNoise
+                    edit.masks = currentEdit.masks
                     return (edit, ImageEditor.thumbnailData(data: preview, edit: edit))
                 }.value
                 guard isCurrent(generation) else { return }

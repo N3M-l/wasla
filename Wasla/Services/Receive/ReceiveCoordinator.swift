@@ -46,6 +46,10 @@ final class ReceiveCoordinator: ObservableObject {
     @Published private(set) var localAddress: String?
     @Published var formatChoice: FormatChoice = .rawAndJpeg
 
+    /// خط «التسليم الفوري» بعد الاستقبال: يُدرج فقط هنا،
+    /// والتصدير طابور منخفض الأولوية لا ينتظره الاستقبال.
+    let delivery = InstantDeliveryManager()
+
     let username = "wasla"
     let port: UInt16 = 2121
     @Published private(set) var password = ""
@@ -67,6 +71,26 @@ final class ReceiveCoordinator: ObservableObject {
         sessionID = session?.id
         sessionName = session?.name ?? ""
         self.modelContext = modelContext
+        // مصدر «الحالي» يقرأ تعديلات السجل وقت تنفيذ التسليم،
+        // والتسليم المؤكد يعلّم السجل «صُدّرت» فقط — لا مساس
+        // بتعديلات المستخدم ولا بالأصل.
+        delivery.currentEditProvider = { [weak self] photoID in
+            guard let context = self?.modelContext else { return nil }
+            var descriptor = FetchDescriptor<PhotoRecord>(
+                predicate: #Predicate { $0.id == photoID })
+            descriptor.fetchLimit = 1
+            return (try? context.fetch(descriptor))?.first?.edit
+        }
+        delivery.markExportedProvider = { [weak self] photoID in
+            guard let context = self?.modelContext else { return }
+            var descriptor = FetchDescriptor<PhotoRecord>(
+                predicate: #Predicate { $0.id == photoID })
+            descriptor.fetchLimit = 1
+            guard let record = (try? context.fetch(descriptor))?.first
+            else { return }
+            record.exportedAt = Date()
+            try? context.save()
+        }
         if let queue {
             Task { await queue.setKnownFingerprints(knownFingerprints) }
         }
@@ -289,6 +313,22 @@ final class ReceiveCoordinator: ObservableObject {
                 throw ReceiveCoordinatorError.saveFailed
             }
             report(item.fileSize)
+            // إدراج للتسليم الفوري إن كان مفعّلًا — إدراج فقط،
+            // التصدير في طابوره المنخفض ولا ينتظره الاستقبال.
+            delivery.enqueue(candidate: DeliveryCandidate(
+                photoID: imported.id,
+                sessionID: sessionID,
+                sessionName: sessionName,
+                fileName: item.fileName,
+                format: imported.format,
+                fingerprint: imported.fingerprint,
+                pairKey: record.pairKey,
+                relativePath: imported.relativePath,
+                iso: imported.iso,
+                fileSize: imported.fileSize,
+                previewWidth: imported.previewWidth,
+                previewHeight: imported.previewHeight,
+                hasPreview: imported.hasPreview))
             return .saved(fingerprint: imported.fingerprint, photoID: imported.id)
         case .duplicate:
             return .duplicate

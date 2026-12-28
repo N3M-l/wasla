@@ -382,6 +382,7 @@ enum PresetStore {
 
         result.curvePoints = clampedCurve(edit.curvePoints)
         result.crop = clampedCrop(edit.crop)
+        result.masks = AdjustmentMask.sanitizedList(edit.masks)
         return result
     }
 
@@ -464,6 +465,28 @@ enum PresetStore {
             throw WaslaError.importFailed(
                 reason: "اسم نسبة القص فارغ أو طويل جدًا.")
         }
+
+        guard edit.masks.count <= AdjustmentMask.maxMasksPerPhoto else {
+            throw WaslaError.importFailed(
+                reason: "عدد الأقنعة يتجاوز الحد \(AdjustmentMask.maxMasksPerPhoto).")
+        }
+        for mask in edit.masks {
+            try check(mask.adjustments.exposure, -2...2,
+                      "masks.exposure")
+            try check(mask.adjustments.shadows, -100...100,
+                      "masks.shadows")
+            try check(mask.adjustments.clarity, -100...100,
+                      "masks.clarity")
+            try check(mask.adjustments.saturation, -100...100,
+                      "masks.saturation")
+            try check(mask.adjustments.noiseReduction, 0...100,
+                      "masks.noiseReduction")
+            guard mask.brushPointCount
+                    <= AdjustmentMask.maxBrushPointsPerMask else {
+                throw WaslaError.importFailed(
+                    reason: "نقاط فرشاة قناع تتجاوز الحد المسموح.")
+            }
+        }
     }
 
     private static func clamped(_ value: Double,
@@ -526,7 +549,7 @@ enum PresetStore {
         "texture", "vignette", "hsl", "grading", "curvePoints", "crop",
         "lensCorrection", "chromaticAberration",
         "maskEnabled", "maskInverted", "maskExposure", "maskShadows",
-        "maskClarity", "maskBackgroundNoise",
+        "maskClarity", "maskBackgroundNoise", "masks",
     ]
 
     private static func validatePresetObject(_ object: [String: Any]) throws {
@@ -634,6 +657,12 @@ enum PresetStore {
                       NoiseMode(rawValue: mode) != nil else {
                     throw WaslaError.importFailed(
                         reason: "قيمة noiseMode غير معروفة.")
+                }
+            case "masks":
+                guard let masks = value as? [Any],
+                      masks.allSatisfy({ $0 is [String: Any] }) else {
+                    throw WaslaError.importFailed(
+                        reason: "حقل masks ليس قائمة أقنعة.")
                 }
             case "lensCorrection", "maskEnabled", "maskInverted":
                 guard isBool(value) else {

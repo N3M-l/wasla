@@ -145,6 +145,10 @@ struct EditSettings: Equatable, Codable, Sendable {
     var maskShadows: Double = 0      // -100...+100
     var maskClarity: Double = 0      // -100...+100
     var maskBackgroundNoise: Double = 0  // 0...100 نويز الخلفية
+    // أقنعة متعددة (فرشاة/خطي/شعاعي/شخص/خلفية) — تتعايش مع
+    // قناع اللاعب القديم أعلاه الذي يبقى يعمل كما هو في
+    // الوصفات القديمة؛ الجديد يُطبق بعده في ImageEditor.
+    var masks: [AdjustmentMask] = []
 
     var curveIsIdentity: Bool { curvePoints == CurvePoint.identity }
 
@@ -215,6 +219,11 @@ extension EditSettings {
         maskShadows = try value(.maskShadows, default: 0)
         maskClarity = try value(.maskClarity, default: 0)
         maskBackgroundNoise = try value(.maskBackgroundNoise, default: 0)
+        // أقنعة متعددة: وصفات أقدم بلا الحقل تأخذ قائمة فارغة،
+        // وقيمها تُقصّ للمديات الآمنة عند الفك نفسه
+        masks = AdjustmentMask.sanitizedList(
+            try container.decodeIfPresent(
+                [AdjustmentMask].self, forKey: .masks) ?? [])
     }
 
     enum CodingKeys: String, CodingKey {
@@ -225,7 +234,7 @@ extension EditSettings {
         case texture, vignette, hsl, grading, curvePoints, crop
         case lensCorrection, chromaticAberration
         case maskEnabled, maskInverted, maskExposure, maskShadows
-        case maskClarity, maskBackgroundNoise
+        case maskClarity, maskBackgroundNoise, masks
     }
 }
 

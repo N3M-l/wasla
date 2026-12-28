@@ -8,46 +8,6 @@ struct EditorFilmstripItem: Identifiable, Equatable {
     var thumbnailData: Data?
 }
 
-/// لقطة تعديل واحدة في مكدس التراجع/الإعادة.
-struct EditSnapshot: Equatable {
-    var edit: EditSettings
-    var presetName: String?
-}
-
-/// مكدس تاريخ حقيقي لقيم التعديل: كل تغيير مكتمل (انتهاء سحب
-/// منزلق، بريست، أوتو، لصق، تصفير) يدفع الحالة السابقة،
-/// والتراجع/الإعادة يبدّلان بينها. فارغ يعني زرًا معطّلًا بصدق.
-struct EditHistory {
-    private(set) var past: [EditSnapshot] = []
-    private(set) var future: [EditSnapshot] = []
-    var canUndo: Bool { !past.isEmpty }
-    var canRedo: Bool { !future.isEmpty }
-
-    mutating func record(before: EditSnapshot, current: EditSnapshot) {
-        guard before != current else { return }
-        past.append(before)
-        if past.count > 60 { past.removeFirst(past.count - 60) }
-        future = []
-    }
-
-    mutating func undo(current: EditSnapshot) -> EditSnapshot? {
-        guard let previous = past.popLast() else { return nil }
-        future.append(current)
-        return previous
-    }
-
-    mutating func redo(current: EditSnapshot) -> EditSnapshot? {
-        guard let next = future.popLast() else { return nil }
-        past.append(current)
-        return next
-    }
-
-    mutating func reset() {
-        past = []
-        future = []
-    }
-}
-
 /// هيستوغرام RGB حقيقي محسوب من الصورة المعروضة نفسها.
 struct HistogramData: Equatable, Sendable {
     var red: [Double] = []
@@ -144,6 +104,14 @@ struct EditorView: View {
     @State private var panelsHidden = false
     // المرحلة 07 — قناع لاعب ومراجعة أوتو
     @State private var maskPersonDetected: Bool?
+    // الأقنعة المتعددة والتاريخ الدائم
+    @State private var selectedMaskID: UUID?
+    @State private var brushMode = false
+    @State private var brushStrokeActive = false
+    @State private var showRenameMask = false
+    @State private var renameMaskText = ""
+    @State private var showClearHistory = false
+    @State private var historyLoadGeneration = 0
     @State private var pendingAuto: SmartAnalysis?
     @State private var showAutoReview = false
 
@@ -267,6 +235,7 @@ struct EditorView: View {
             autoTask?.cancel()
             // «تم» والمسح للإغلاق على السواء: آخر حالة تعديل
             // تُحفظ هنا مباشرة، لا عبر نسخة عند الشاشة الأم.
+            persistHistory()
             persistPhoto(photo)
         }
         .sheet(isPresented: $showShare) { ShareSheet(items: shareURLs) }
@@ -276,6 +245,24 @@ struct EditorView: View {
             Button("إلغاء", role: .cancel) {}
         } message: {
             Text("يُحفظ تعديل هذه الصورة الحالي بريستًا خاصًا بك")
+        }
+        .alert("إعادة تسمية القناع", isPresented: $showRenameMask) {
+            TextField("اسم القناع", text: $renameMaskText)
+            Button("حفظ") { renameSelectedMask() }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("اسم يميّز هذا القناع في قائمة الأقنعة")
+        }
+        .confirmationDialog(
+            "مسح تاريخ تحرير هذه الصورة؟",
+            isPresented: $showClearHistory,
+            titleVisibility: .visible) {
+            Button("مسح التاريخ", role: .destructive) {
+                clearEditHistory()
+            }
+            Button("إلغاء", role: .cancel) {}
+        } message: {
+            Text("يُحذف سجل التراجع والإعادة المحفوظ لهذه الصورة فقط، وتعديلها الحالي لا يتغير.")
         }
         .fileImporter(isPresented: $showPresetImporter,
                       allowedContentTypes: [.data],
@@ -433,6 +420,7 @@ struct EditorView: View {
                         isDisabled: !history.canUndo) {
             if let snapshot = history.undo(current: currentSnapshot) {
                 applySnapshot(snapshot)
+                persistHistory()
             }
         }
         .accessibilityIdentifier("editor-undo")
@@ -443,6 +431,7 @@ struct EditorView: View {
                         isDisabled: !history.canRedo) {
             if let snapshot = history.redo(current: currentSnapshot) {
                 applySnapshot(snapshot)
+                persistHistory()
             }
         }
         .accessibilityIdentifier("editor-redo")
@@ -675,6 +664,11 @@ struct EditorView: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }
+                // تراكب القناع المحدد (فرشاة/خطي/شعاعي) فوق
+                // الصورة نفسها وبإحداثياتها المعروضة
+                if tool == .masks, !compareSplit, !pressOriginal {
+                    maskOverlay(rect: rect)
+                }
                 }
                 .scaleEffect(zoomScale)
                 .offset(zoomOffset)
@@ -735,7 +729,8 @@ struct EditorView: View {
             .gesture(
                 LongPressGesture(minimumDuration: 0.25)
                     .onChanged { _ in
-                        if !compareSplit && zoomScale <= 1.02 {
+                        if !compareSplit && zoomScale <= 1.02
+                            && !isBrushDrawingActive {
                             ensureOriginalFramed()
                             pressOriginal = true
                         }
@@ -789,7 +784,11 @@ struct EditorView: View {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        if compareSplit {
+                        if isBrushDrawingActive && !compareSplit {
+                            drawBrushPoint(
+                                location: value.location,
+                                rect: rect, area: geometry.size)
+                        } else if compareSplit {
                             // مقبض المقارنة في إحداثيات ما قبل
                             // التكبير: نعكس التحويل عن موقع اللمس
                             let center = CGPoint(
@@ -818,6 +817,10 @@ struct EditorView: View {
                     }
                     .onEnded { value in
                         panStartOffset = nil
+                        if brushStrokeActive {
+                            finishBrushStroke()
+                            return
+                        }
                         // تنقل بالسحب بين صور الجلسة عند
                         // الملاءمة فقط، لا أثناء مقارنة أو تكبير.
                         guard !compareSplit, zoomScale <= 1.02,
@@ -1515,6 +1518,7 @@ struct EditorView: View {
             if let start = dragStart {
                 history.record(before: start, current: currentSnapshot)
                 dragStart = nil
+                persistHistory()
             }
             // إفلات المنزلق: رسم كامل 1600px بجودة الوصفة
             // بعد معاينة السحب المخفضة.
@@ -1874,6 +1878,22 @@ struct EditorView: View {
         let before = currentSnapshot
         mutate()
         history.record(before: before, current: currentSnapshot)
+        persistHistory()
+    }
+
+    /// حفظ تاريخ التحرير دائمًا بجانب الصورة (ملف جانبي
+    /// بمعرفها) — كتابة متسلسلة في الخلفية لا تحجب الواجهة.
+    private func persistHistory() {
+        EditHistoryStore.saveAsync(history, photoID: photo.id)
+    }
+
+    /// مسح التاريخ بطلب المستخدم: ذاكرة وملف معًا، والتعديل
+    /// الحالي لا يُمس.
+    private func clearEditHistory() {
+        historyLoadGeneration += 1
+        history.reset()
+        dragStart = nil
+        EditHistoryStore.clearAsync(photoID: photo.id)
     }
 
     /// نسخ إعدادات الصورة الحالية إلى حافظة داخلية داخل الجلسة.
@@ -2060,6 +2080,7 @@ struct EditorView: View {
         guard item.id != photo.id, !isSwitching else { return }
         isSwitching = true
         let outgoing = photo
+        persistHistory()
         persistPhoto(outgoing)
         Task { @MainActor in
             if let data = outgoing.previewData {
@@ -2080,8 +2101,9 @@ struct EditorView: View {
                 return
             }
             photo = next
-            history.reset()
             dragStart = nil
+            brushMode = false
+            brushStrokeActive = false
             compareSplit = false
             pressOriginal = false
             isSwitching = false
@@ -2121,6 +2143,24 @@ struct EditorView: View {
     private func loadCurrentPhoto() {
         zoomScale = 1
         zoomOffset = .zero
+        // تاريخ دائم: يبدأ فارغًا ثم يُستعاد من ملف الصورة
+        // الجانبي في الخلفية؛ خطوات جلسة بدأت قبل اكتماله
+        // تُدمج بعده ولا تُدهس.
+        history.reset()
+        historyLoadGeneration += 1
+        let historyGeneration = historyLoadGeneration
+        let historyPhotoID = photo.id
+        selectedMaskID = photo.edit.masks.first?.id
+        brushMode = false
+        brushStrokeActive = false
+        Task { @MainActor in
+            let loaded = await EditHistoryStore.loadAsync(
+                photoID: historyPhotoID)
+            guard photo.id == historyPhotoID,
+                  historyGeneration == historyLoadGeneration,
+                  let loaded else { return }
+            history = loaded.mergingSession(history)
+        }
         // لا فك كامل الدقة على الخيط الرئيسي عند الفتح:
         // الأصل المعروض ومصدر رسم المعاينة نسخة 1600px
         // تُجهز في الخلفية، والتصدير من الأصل الكامل دائمًا.
@@ -2336,6 +2376,7 @@ struct EditorView: View {
                         edit.maskClarity = photo.edit.maskClarity
                         edit.maskBackgroundNoise =
                             photo.edit.maskBackgroundNoise
+                        edit.masks = photo.edit.masks
                         edit.crop = photo.edit.crop
                         photo.edit = edit
                         photo.appliedPresetName = "أوتو ذكي"
@@ -2363,16 +2404,37 @@ struct EditorView: View {
         .presentationDetents([.medium])
     }
 
-    // MARK: - أقنعة اللاعب (المرحلة 07)
+    // MARK: - الأقنعة المتعددة وقناع اللاعب القديم
 
-    /// لوحة قناع كما مرجع المستخدم: تحديد لاعب بتقسيم أشخاص
-    /// Vision، إضافة/طرح، منزلقات تعريض/ظلال/وضوح على اللاعب
-    /// ونويز خلفية منفصل، وقص ذكي حول اللاعب. بلا شخص مكتشف
-    /// تُعطَّل بصدق بدل قناع وهمي.
+    /// القناع المحدد حاليًا في القائمة إن وُجد.
+    private var selectedMask: AdjustmentMask? {
+        guard let selectedMaskID else { return nil }
+        return photo.edit.masks.first { $0.id == selectedMaskID }
+    }
+
+    /// هل رسم الفرشاة باللمس مفعّل الآن على الصورة؟
+    private var isBrushDrawingActive: Bool {
+        tool == .masks && brushMode && selectedMask?.kind == .brush
+    }
+
+    /// قناع اللاعب القديم له قيم فعلية تستحق إبقاء لوحته —
+    /// توافق الوصفات القديمة، لا يُفرض على وصفات جديدة.
+    private var legacyMaskActive: Bool {
+        photo.edit.maskEnabled || photo.edit.maskExposure != 0
+            || photo.edit.maskShadows != 0
+            || photo.edit.maskClarity != 0
+            || photo.edit.maskBackgroundNoise > 0
+    }
+
+    /// لوحة الأقنعة: قائمة أقنعة متعددة (فرشاة تُرسم باللمس،
+    /// خطي/شعاعي بمنزلقات موضع، شخص/خلفية بتقسيم Vision)،
+    /// لكل قناع تفعيل وعكس وحذف وإعادة تسمية ومنزلقات تعديل،
+    /// زائد قناع اللاعب القديم إن كان مفعّلًا في الوصفة،
+    /// وقص ذكي، وسجل تاريخ التحرير الدائم ومسحه.
     private var maskPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text("تحديد اللاعب")
+                Text("الأقنعة")
                     .font(.headline)
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -2387,12 +2449,429 @@ struct EditorView: View {
                     ProgressView().controlSize(.small)
                 }
             }
+            addMaskRow
+            if photo.edit.masks.isEmpty {
+                Text("لا أقنعة بعد — أضف قناعًا وعدّل داخل منطقته فقط دون بقية الصورة.")
+                    .font(.caption)
+                    .foregroundStyle(WaslaTheme.textSecondary)
+            } else {
+                ForEach(photo.edit.masks) { mask in
+                    maskRow(mask)
+                }
+            }
+            if let mask = selectedMask {
+                WaslaHairline()
+                selectedMaskControls(mask)
+            }
+            if legacyMaskActive {
+                WaslaHairline()
+                legacyMaskSection
+            }
+            WaslaHairline()
+            Text("قص ذكي حول اللاعب")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            HStack(spacing: 8) {
+                smartCropButton(title: "3:2", aspect: 3.0 / 2.0)
+                smartCropButton(title: "4:5", aspect: 4.0 / 5.0)
+                smartCropButton(title: "1:1", aspect: 1)
+                smartCropButton(title: "16:9", aspect: 16.0 / 9.0)
+            }
+            Text("يعتمد على مواضع الأشخاص والبروز؛ موضع الكرة يحتاج نموذجًا مدربًا غير موجود بعد.")
+                .font(.caption)
+                .foregroundStyle(WaslaTheme.textSecondary)
+            WaslaHairline()
+            historySection
+        }
+        .onAppear {
+            detectMaskPerson()
+            if selectedMaskID == nil {
+                selectedMaskID = photo.edit.masks.first?.id
+            }
+        }
+        .onChange(of: photo.id) { _, _ in
+            maskPersonDetected = nil
+            selectedMaskID = photo.edit.masks.first?.id
+            brushMode = false
+            detectMaskPerson()
+        }
+    }
+
+    /// أزرار إضافة قناع جديد من كل نوع.
+    private var addMaskRow: some View {
+        HStack(spacing: 6) {
+            ForEach(AdjustmentMaskKind.allCases, id: \.self) { kind in
+                let personKind = kind == .person || kind == .background
+                Button {
+                    addMask(kind: kind)
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: kind.icon)
+                            .font(.system(size: 16, weight: .regular))
+                        Text(kind.arabicLabel)
+                            .font(.caption2)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(WaslaTheme.background,
+                                in: RoundedRectangle(cornerRadius: 9))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(WaslaTheme.textPrimary)
+                .opacity(personKind && maskPersonDetected == false
+                         ? 0.35 : 1)
+                .disabled(photo.edit.masks.count
+                            >= AdjustmentMask.maxMasksPerPhoto
+                          || (personKind
+                              && maskPersonDetected == false))
+                .accessibilityIdentifier(
+                    "editor-mask-add-\(kind.rawValue)")
+                .accessibilityLabel("إضافة قناع \(kind.arabicLabel)")
+            }
+        }
+    }
+
+    private func addMask(kind: AdjustmentMaskKind) {
+        let mask = AdjustmentMask.make(kind: kind,
+                                       existing: photo.edit.masks)
+        performChange { photo.edit.masks.append(mask) }
+        selectedMaskID = mask.id
+        brushMode = kind == .brush
+    }
+
+    /// صف قناع في القائمة: اختيار، تفعيل/تعطيل، حذف.
+    private func maskRow(_ mask: AdjustmentMask) -> some View {
+        let isSelected = mask.id == selectedMaskID
+        return HStack(spacing: 6) {
+            Button {
+                selectedMaskID = mask.id
+                if mask.kind != .brush { brushMode = false }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: mask.kind.icon)
+                        .font(.system(size: 15))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(mask.name)
+                            .font(.subheadline)
+                            .lineLimit(1)
+                        Text(mask.kind.arabicLabel
+                             + (mask.isInverted ? " — معكوس" : ""))
+                            .font(.caption2)
+                            .foregroundStyle(WaslaTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .frame(maxWidth: .infinity, minHeight: 48,
+                       alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(mask.isEnabled
+                             ? WaslaTheme.textPrimary
+                             : WaslaTheme.textSecondary)
+            .accessibilityLabel("اختيار \(mask.name)")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            Button {
+                performChange {
+                    if let index = photo.edit.masks.firstIndex(
+                        where: { $0.id == mask.id }) {
+                        photo.edit.masks[index].isEnabled.toggle()
+                    }
+                }
+            } label: {
+                Image(systemName: mask.isEnabled ? "eye" : "eye.slash")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(mask.isEnabled ? WaslaTheme.accent
+                                            : WaslaTheme.textSecondary)
+            .accessibilityLabel(mask.isEnabled
+                                ? "تعطيل \(mask.name)"
+                                : "تفعيل \(mask.name)")
+            Button(role: .destructive) {
+                deleteMask(mask)
+            } label: {
+                Image(systemName: "trash")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(WaslaTheme.danger)
+            .accessibilityLabel("حذف \(mask.name)")
+        }
+        .padding(.horizontal, 8)
+        .background(isSelected ? WaslaTheme.accentSoft
+                               : WaslaTheme.background,
+                    in: RoundedRectangle(cornerRadius: 9))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(isSelected ? WaslaTheme.accent
+                                         : WaslaTheme.hairline,
+                              lineWidth: 1))
+    }
+
+    private func deleteMask(_ mask: AdjustmentMask) {
+        performChange {
+            photo.edit.masks.removeAll { $0.id == mask.id }
+        }
+        if selectedMaskID == mask.id {
+            selectedMaskID = photo.edit.masks.first?.id
+            brushMode = false
+        }
+    }
+
+    private func renameSelectedMask() {
+        let name = renameMaskText.trimmingCharacters(
+            in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let id = selectedMaskID else { return }
+        performChange {
+            if let index = photo.edit.masks.firstIndex(
+                where: { $0.id == id }) {
+                photo.edit.masks[index].name = String(
+                    name.prefix(AdjustmentMask.maxNameLength))
+            }
+        }
+    }
+
+    /// ربط منزلق بحقل قناع بعينه بمعرفه — آمن إن حُذف القناع
+    /// أثناء السحب فلا يكتب في قناع آخر.
+    private func maskBinding(
+        _ id: UUID,
+        _ keyPath: WritableKeyPath<AdjustmentMask, Double>)
+        -> Binding<Double> {
+        Binding(
+            get: {
+                photo.edit.masks.first { $0.id == id }?[keyPath: keyPath]
+                    ?? 0
+            },
+            set: { value in
+                if let index = photo.edit.masks.firstIndex(
+                    where: { $0.id == id }) {
+                    photo.edit.masks[index][keyPath: keyPath] = value
+                }
+            })
+    }
+
+    private func maskSliderRow(
+        _ title: String, mask: AdjustmentMask,
+        _ keyPath: WritableKeyPath<AdjustmentMask, Double>,
+        _ range: ClosedRange<Double>,
+        format: @escaping (Double) -> String) -> some View {
+        PanelSliderRow(
+            title: title,
+            value: maskBinding(mask.id, keyPath),
+            range: range,
+            format: format,
+            onEditingChanged: sliderEditingChanged)
+    }
+
+    /// منزلقات القناع المحدد: موضع/شكل حسب النوع ثم التعديلات.
+    @ViewBuilder
+    private func selectedMaskControls(
+        _ mask: AdjustmentMask) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(mask.name)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button {
+                    renameMaskText = mask.name
+                    showRenameMask = true
+                } label: {
+                    Label("إعادة تسمية", systemImage: "pencil")
+                        .font(.caption)
+                        .lineLimit(1)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(WaslaTheme.accent)
+                .accessibilityIdentifier("editor-mask-rename")
+            }
+            HStack(spacing: 8) {
+                Toggle(isOn: Binding(
+                    get: { selectedMask?.isEnabled ?? false },
+                    set: { value in
+                        performChange {
+                            if let index = photo.edit.masks.firstIndex(
+                                where: { $0.id == mask.id }) {
+                                photo.edit.masks[index].isEnabled = value
+                            }
+                        }
+                    })) {
+                    Text("مفعّل").font(.subheadline).lineLimit(1)
+                }
+                .tint(WaslaTheme.accent)
+                .frame(minHeight: 44)
+                Toggle(isOn: Binding(
+                    get: { selectedMask?.isInverted ?? false },
+                    set: { value in
+                        performChange {
+                            if let index = photo.edit.masks.firstIndex(
+                                where: { $0.id == mask.id }) {
+                                photo.edit.masks[index].isInverted = value
+                            }
+                        }
+                    })) {
+                    Text("عكس").font(.subheadline).lineLimit(1)
+                }
+                .tint(WaslaTheme.accent)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("editor-mask-invert")
+            }
+            switch mask.kind {
+            case .brush:
+                brushControls(mask)
+            case .linear:
+                maskSliderRow("نعومة التدرج", mask: mask,
+                              \.linearFeather, 0...1,
+                              format: Self.percentText)
+                maskSliderRow("بداية أفقية", mask: mask,
+                              \.linearStart.x, 0...1,
+                              format: Self.percentText)
+                maskSliderRow("بداية عمودية", mask: mask,
+                              \.linearStart.y, 0...1,
+                              format: Self.percentText)
+                maskSliderRow("نهاية أفقية", mask: mask,
+                              \.linearEnd.x, 0...1,
+                              format: Self.percentText)
+                maskSliderRow("نهاية عمودية", mask: mask,
+                              \.linearEnd.y, 0...1,
+                              format: Self.percentText)
+                Text("التعديل كامل عند البداية ويتلاشى حتى النهاية — الخط مرسوم على الصورة.")
+                    .font(.caption2)
+                    .foregroundStyle(WaslaTheme.textSecondary)
+            case .radial:
+                maskSliderRow("مركز أفقي", mask: mask,
+                              \.radialCenter.x, 0...1,
+                              format: Self.percentText)
+                maskSliderRow("مركز عمودي", mask: mask,
+                              \.radialCenter.y, 0...1,
+                              format: Self.percentText)
+                maskSliderRow("نصف قطر أفقي", mask: mask,
+                              \.radialRadiusX, 0.02...1,
+                              format: Self.percentText)
+                maskSliderRow("نصف قطر عمودي", mask: mask,
+                              \.radialRadiusY, 0.02...1,
+                              format: Self.percentText)
+                maskSliderRow("نعومة الحافة", mask: mask,
+                              \.radialFeather, 0...1,
+                              format: Self.percentText)
+            case .person, .background:
+                if maskPersonDetected == false {
+                    Text("لم يكتشف Vision شخصًا في هذه الصورة، فهذا القناع بلا أثر حتى تختار صورة فيها لاعب واضح.")
+                        .font(.caption)
+                        .foregroundStyle(WaslaTheme.warning)
+                } else {
+                    Text(mask.kind == .person
+                         ? "التعديل على الشخص المكتشف بتقسيم Vision على الجهاز."
+                         : "التعديل على الخلفية حول الشخص المكتشف بتقسيم Vision على الجهاز.")
+                        .font(.caption2)
+                        .foregroundStyle(WaslaTheme.textSecondary)
+                }
+            }
+            WaslaHairline()
+            Text("تعديلات القناع")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            maskSliderRow("التعريض", mask: mask,
+                          \.adjustments.exposure, -2...2,
+                          format: Self.exposureText)
+            maskSliderRow("الظلال", mask: mask,
+                          \.adjustments.shadows, -100...100,
+                          format: Self.signedText)
+            maskSliderRow("الوضوح", mask: mask,
+                          \.adjustments.clarity, -100...100,
+                          format: Self.signedText)
+            maskSliderRow("التشبع", mask: mask,
+                          \.adjustments.saturation, -100...100,
+                          format: Self.signedText)
+            maskSliderRow("تقليل النويز", mask: mask,
+                          \.adjustments.noiseReduction, 0...100,
+                          format: Self.plainText)
+        }
+    }
+
+    @ViewBuilder
+    private func brushControls(_ mask: AdjustmentMask) -> some View {
+        Toggle(isOn: $brushMode) {
+            Text("الرسم باللمس على الصورة")
+                .font(.subheadline)
+                .lineLimit(1)
+        }
+        .tint(WaslaTheme.accent)
+        .frame(minHeight: 44)
+        .accessibilityIdentifier("editor-mask-brush-draw")
+        maskSliderRow("حجم الفرشاة", mask: mask,
+                      \.brushSize, 0.01...0.6,
+                      format: Self.percentText)
+        maskSliderRow("نعومة الحافة", mask: mask,
+                      \.brushFeather, 0...1,
+                      format: Self.percentText)
+        HStack(spacing: 8) {
+            Text(mask.brushStrokes.isEmpty
+                 ? "لا ضربات بعد — فعّل الرسم ومرّر إصبعك على المنطقة"
+                 : "ضربات مرسومة: \(mask.brushStrokes.count)")
+                .font(.caption2)
+                .foregroundStyle(WaslaTheme.textSecondary)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            Button(role: .destructive) {
+                performChange {
+                    if let index = photo.edit.masks.firstIndex(
+                        where: { $0.id == mask.id }) {
+                        photo.edit.masks[index].brushStrokes = []
+                    }
+                }
+            } label: {
+                Text("مسح الضربات")
+                    .font(.caption)
+                    .lineLimit(1)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(WaslaTheme.danger)
+            .disabled(mask.brushStrokes.isEmpty)
+            .opacity(mask.brushStrokes.isEmpty ? 0.35 : 1)
+            .accessibilityIdentifier("editor-mask-brush-clear")
+        }
+    }
+
+    private static func signedText(_ value: Double) -> String {
+        let rounded = value.rounded()
+        return String(format: "%+.0f", rounded == 0 ? 0 : rounded)
+    }
+
+    private static func plainText(_ value: Double) -> String {
+        String(format: "%.0f", value.rounded())
+    }
+
+    private static func exposureText(_ value: Double) -> String {
+        let rounded = (value * 100).rounded() / 100
+        return String(format: "%+.2f", rounded == 0 ? 0 : rounded)
+    }
+
+    private static func percentText(_ value: Double) -> String {
+        String(format: "%.0f٪", (value * 100).rounded())
+    }
+
+    /// قسم قناع اللاعب القديم كما كان، لوصفات تحمله مفعّلًا.
+    private var legacyMaskSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("قناع اللاعب القديم")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
             Toggle(isOn: Binding(
                 get: { photo.edit.maskEnabled },
                 set: { value in
                     performChange { photo.edit.maskEnabled = value }
                 })) {
-                Text("تفعيل القناع")
+                Text("تفعيل القناع القديم")
                     .font(.subheadline)
                     .lineLimit(1)
             }
@@ -2419,28 +2898,188 @@ struct EditorView: View {
                       format: .signed)
             sliderRow("نويز الخلفية", \.maskBackgroundNoise,
                       0...100, format: .plain)
-            WaslaHairline()
-            Text("قص ذكي حول اللاعب")
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-            HStack(spacing: 8) {
-                smartCropButton(title: "3:2", aspect: 3.0 / 2.0)
-                smartCropButton(title: "4:5", aspect: 4.0 / 5.0)
-                smartCropButton(title: "1:1", aspect: 1)
-                smartCropButton(title: "16:9", aspect: 16.0 / 9.0)
-            }
-            Text("يعتمد على مواضع الأشخاص والبروز؛ موضع الكرة يحتاج نموذجًا مدربًا غير موجود بعد.")
-                .font(.caption)
-                .foregroundStyle(WaslaTheme.textSecondary)
-        }
-        .disabled(maskPersonDetected == nil)
-        .onAppear { detectMaskPerson() }
-        .onChange(of: photo.id) { _, _ in
-            maskPersonDetected = nil
-            detectMaskPerson()
         }
     }
 
+    /// سجل تاريخ التحرير الدائم لهذه الصورة ومسحه بطلب صريح.
+    private var historySection: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("تاريخ التحرير")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text(history.isEmpty
+                     ? "لا خطوات محفوظة — التراجع يبدأ من أول تعديل"
+                     : "خطوات تراجع محفوظة مع الصورة: \(history.undoCount)")
+                    .font(.caption2)
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 4)
+            Button(role: .destructive) {
+                showClearHistory = true
+            } label: {
+                Text("مسح التاريخ")
+                    .font(.subheadline)
+                    .lineLimit(1)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(WaslaTheme.danger)
+            .disabled(history.isEmpty)
+            .opacity(history.isEmpty ? 0.35 : 1)
+            .accessibilityIdentifier("editor-history-clear")
+        }
+    }
+
+    // MARK: - رسم الفرشاة وتراكب القناع
+
+    /// تراكب بصري للقناع المحدد فوق الصورة المعروضة: ضربات
+    /// الفرشاة وخط التدرج وبيضاوي الشعاعي بإحداثيات العرض
+    /// بعد القص والقلب والتدوير. شخص/خلفية بلا تراكب مرسوم
+    /// حتى لا ندّعي حدودًا غير حدود Vision الفعلية.
+    @ViewBuilder
+    private func maskOverlay(rect: CGRect) -> some View {
+        if let mask = selectedMask, mask.isEnabled {
+            switch mask.kind {
+            case .brush:
+                ForEach(Array(mask.brushStrokes.enumerated()),
+                        id: \.offset) { stroke in
+                    if stroke.element.count == 1,
+                       let only = stroke.element.first {
+                        Circle()
+                            .fill(WaslaTheme.accent.opacity(0.45))
+                            .frame(
+                                width: brushOverlayWidth(mask, rect),
+                                height: brushOverlayWidth(mask, rect))
+                            .position(maskDisplayPoint(only, rect: rect))
+                    } else {
+                        Path { path in
+                            for (index, point)
+                                in stroke.element.enumerated() {
+                                let location = maskDisplayPoint(point, rect: rect)
+                                if index == 0 {
+                                    path.move(to: location)
+                                } else {
+                                    path.addLine(to: location)
+                                }
+                            }
+                        }
+                        .stroke(
+                            WaslaTheme.accent.opacity(0.45),
+                            style: StrokeStyle(
+                                lineWidth: brushOverlayWidth(mask, rect),
+                                lineCap: .round, lineJoin: .round))
+                    }
+                }
+            case .linear:
+                let start = maskDisplayPoint(mask.linearStart, rect: rect)
+                let end = maskDisplayPoint(mask.linearEnd, rect: rect)
+                Path { path in
+                    path.move(to: start)
+                    path.addLine(to: end)
+                }
+                .stroke(Color.white.opacity(0.8), lineWidth: 2)
+                Circle().fill(WaslaTheme.accent)
+                    .frame(width: 14, height: 14)
+                    .position(start)
+                Circle().fill(Color.white)
+                    .frame(width: 14, height: 14)
+                    .overlay(Circle().strokeBorder(
+                        Color.black.opacity(0.5), lineWidth: 1))
+                    .position(end)
+            case .radial:
+                let center = maskDisplayPoint(mask.radialCenter, rect: rect)
+                let edgeX = maskDisplayPoint(MaskPoint(
+                    x: mask.radialCenter.x + mask.radialRadiusX,
+                    y: mask.radialCenter.y), rect: rect)
+                let edgeY = maskDisplayPoint(MaskPoint(
+                    x: mask.radialCenter.x,
+                    y: mask.radialCenter.y + mask.radialRadiusY),
+                    rect: rect)
+                Ellipse()
+                    .stroke(Color.white.opacity(0.8), lineWidth: 2)
+                    .frame(width: abs(edgeX.x - center.x) * 2,
+                           height: abs(edgeY.y - center.y) * 2)
+                    .position(center)
+                Circle().fill(WaslaTheme.accent)
+                    .frame(width: 12, height: 12)
+                    .position(center)
+            case .person, .background:
+                EmptyView()
+            }
+        }
+    }
+
+    /// نقطة قناع إلى موضعها على الصورة المعروضة داخل rect.
+    private func maskDisplayPoint(_ point: MaskPoint,
+                                  rect: CGRect) -> CGPoint {
+        let displayed = MaskGeometry.displayedPoint(
+            fromMask: point, crop: photo.edit.crop)
+        return CGPoint(
+            x: rect.minX + CGFloat(displayed.x) * rect.width,
+            y: rect.minY + CGFloat(displayed.y) * rect.height)
+    }
+
+    private func brushOverlayWidth(_ mask: AdjustmentMask,
+                                   _ rect: CGRect) -> CGFloat {
+        max(2, CGFloat(mask.brushSize)
+            * min(rect.width, rect.height))
+    }
+
+    /// نقطة لمس أثناء رسم الفرشاة: تُعكس عن التكبير ثم عن
+    /// القص/القلب/التدوير إلى إطار القناع، وتُضاف لضربة
+    /// الحالية بتخفيف نقاط يحفظ شكلها بلا تضخم الوصفة.
+    private func drawBrushPoint(location: CGPoint, rect: CGRect,
+                                area: CGSize) {
+        guard let mask = selectedMask, mask.kind == .brush,
+              rect.width > 0, rect.height > 0 else { return }
+        let center = CGPoint(x: area.width / 2, y: area.height / 2)
+        let unzoomed = CGPoint(
+            x: center.x + (location.x - center.x
+                           - zoomOffset.width) / max(zoomScale, 1),
+            y: center.y + (location.y - center.y
+                           - zoomOffset.height) / max(zoomScale, 1))
+        let displayed = MaskPoint(
+            x: Double((unzoomed.x - rect.minX) / rect.width),
+            y: Double((unzoomed.y - rect.minY) / rect.height))
+        guard displayed.x >= -0.05, displayed.x <= 1.05,
+              displayed.y >= -0.05, displayed.y <= 1.05 else { return }
+        let point = MaskGeometry.maskPoint(fromDisplayed: displayed,
+                                           crop: photo.edit.crop)
+        guard let index = photo.edit.masks.firstIndex(
+            where: { $0.id == mask.id }) else { return }
+        if !brushStrokeActive {
+            brushStrokeActive = true
+            dragStart = currentSnapshot
+            photo.edit.masks[index].brushStrokes.append([point])
+            return
+        }
+        guard photo.edit.masks[index].brushPointCount
+                < AdjustmentMask.maxBrushPointsPerMask,
+              let last = photo.edit.masks[index].brushStrokes
+                .last?.last
+        else { return }
+        let minDistance = max(0.002, mask.brushSize / 8)
+        let dx = point.x - last.x
+        let dy = point.y - last.y
+        guard dx * dx + dy * dy >= minDistance * minDistance
+        else { return }
+        photo.edit.masks[index].brushStrokes[
+            photo.edit.masks[index].brushStrokes.count - 1].append(point)
+    }
+
+    /// نهاية ضربة فرشاة: تدخل مكدس التراجع والتاريخ الدائم.
+    private func finishBrushStroke() {
+        brushStrokeActive = false
+        if let start = dragStart {
+            history.record(before: start, current: currentSnapshot)
+            dragStart = nil
+            persistHistory()
+        }
+        rerender()
+    }
     private func maskModeButton(title: String,
                                 inverted: Bool) -> some View {
         let isSelected = photo.edit.maskInverted == inverted
@@ -2488,11 +3127,13 @@ struct EditorView: View {
             maskPersonDetected = false
             return
         }
+        let photoID = photo.id
         Task { @MainActor in
             let detected = await Task.detached(
                 priority: .userInitiated) {
                 PersonMaskEngine.detectsPerson(data: data)
             }.value
+            guard photo.id == photoID else { return }
             maskPersonDetected = detected
             if !detected, photo.edit.maskEnabled {
                 photo.edit.maskEnabled = false

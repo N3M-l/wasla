@@ -224,13 +224,72 @@ enum RawEngine {
                             sharpness: find("sharpnessAmount"))
     }
 
+    /// نتيجة فك RAW وتطبيق الوصفة قبل أي إخراج بكسلات —
+    /// مسار واحد للمعاينة والتصدير وTIFF حتى لا تتباعد الوصفة.
+    private struct EditedImage {
+        var image: CIImage
+        var nativeSize: CGSize
+        var usedRawStageNoise: Bool
+    }
+
     /// رسم RAW الأصلي: كامل الدقة افتراضيًا، أو مصغرًا بحد أقصى
     /// للبعد الأطول (معاينة مولدة)، أو قصّة مركزية بأبعاد بكسل
     /// (معاينة 100% لفحص النويز). التحرير غير مدمر: الأصل لا يُمس.
+    /// الإخراج RGBA8 افتراضيًا لJPEG؛ .RGBAh لمسار 16-bit.
+    /// الرسم كامل الدقة بسياق التصدير (RGBAh خطي، بلا كاش
+    /// وسيطات)، والمصغّر بسياق المعاينة — فضاء العمل واحد.
     static func render(url: URL, edit: EditSettings,
                        colorSpace: OutputColorSpace = .sRGB,
                        maxDimension: CGFloat? = nil,
-                       centerCropSize: CGSize? = nil) throws -> Rendered {
+                       centerCropSize: CGSize? = nil,
+                       outputFormat: CIFormat = .RGBA8) throws -> Rendered {
+        let edited = try editedImage(url: url, edit: edit,
+                                     maxDimension: maxDimension,
+                                     centerCropSize: centerCropSize)
+        let context = maxDimension == nil && centerCropSize == nil
+            ? ImageEditor.exportContext : ImageEditor.previewContext
+        guard let cgImage = context.createCGImage(
+            edited.image, from: edited.image.extent,
+            format: outputFormat, colorSpace: colorSpace.cgColorSpace)
+        else {
+            throw WaslaError.renderFailed(name: url.lastPathComponent)
+        }
+        return Rendered(cgImage: cgImage, nativeSize: edited.nativeSize,
+                        usedRawStageNoise: edited.usedRawStageNoise)
+    }
+
+    struct RenderedTIFF16 {
+        var data: Data
+        var nativeSize: CGSize
+        var usedRawStageNoise: Bool
+    }
+
+    /// تصدير TIFF 16-bit من RAW الأصلي كامل الدقة: فك
+    /// CIRAWFilter نفسه ووصفة apply نفسها، وإخراج موثّق
+    /// العمق عبر ImageEditor.encodeTIFF16. لا ادعاء لصيغة
+    /// لا يفكها النظام على هذا الملف — الخطأ نفسه يُرمى.
+    static func renderTIFF16(url: URL, edit: EditSettings,
+                             colorSpace: OutputColorSpace = .sRGB)
+        throws -> RenderedTIFF16 {
+        let edited = try editedImage(url: url, edit: edit,
+                                     maxDimension: nil,
+                                     centerCropSize: nil)
+        guard let data = ImageEditor.encodeTIFF16(
+            edited.image, colorSpace: colorSpace)
+        else {
+            throw WaslaError.renderFailed(name: url.lastPathComponent)
+        }
+        return RenderedTIFF16(
+            data: data, nativeSize: edited.nativeSize,
+            usedRawStageNoise: edited.usedRawStageNoise)
+    }
+
+    /// فك RAW الأصلي وتطبيق الوصفة — قلب المسار المشترك.
+    /// وضع المسودة للمعاينة المصغرة فقط؛ الكامل بلا مسودة.
+    private static func editedImage(
+        url: URL, edit: EditSettings,
+        maxDimension: CGFloat?,
+        centerCropSize: CGSize?) throws -> EditedImage {
         guard let filter = CIRAWFilter(imageURL: url),
               filter.nativeSize.width > 0, filter.nativeSize.height > 0
         else {
@@ -318,14 +377,8 @@ enum RawEngine {
             image = image.cropped(to: crop)
         }
 
-        guard let cgImage = ImageEditor.context.createCGImage(
-            image, from: image.extent,
-            format: .RGBA8, colorSpace: colorSpace.cgColorSpace)
-        else {
-            throw WaslaError.renderFailed(name: url.lastPathComponent)
-        }
-        return Rendered(cgImage: cgImage, nativeSize: native,
-                        usedRawStageNoise: usedRawStageNoise)
+        return EditedImage(image: image, nativeSize: native,
+                           usedRawStageNoise: usedRawStageNoise)
     }
 
     /// معاينة JPEG مولدة من RAW نفسه حين لا معاينة مدمجة قابلة

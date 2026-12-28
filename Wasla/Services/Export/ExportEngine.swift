@@ -113,6 +113,54 @@ enum ExportEngine {
                                     directory: directory)
         }
 
+        // 2ب) TIFF 16-bit فعلي حين لا قص نسبة ولا تصغير ولا
+        //     علامة: من RAW الأصلي أو الأصل القياسي مباشرة
+        //     بعمق موثّق، لا من CGImage ‏8-bit. مع أي تحويل
+        //     هندسي يبقى مسار 8-bit أدناه موثقًا في التقرير.
+        if template.format == .tiff,
+           template.aspect == .original,
+           template.maxLongEdge == 0,
+           !template.watermark.isActive {
+            let tiff: (data: Data, path: RenderPath)?
+            if RawFormat.isRaw(extension: photo.format),
+               let url = photo.originalURL,
+               FileManager.default.fileExists(atPath: url.path),
+               RawSupport.isSystemSupported(extension: photo.format) {
+                let r = try RawEngine.renderTIFF16(url: url, edit: edit)
+                tiff = (r.data, .rawOriginal)
+            } else if let url = photo.originalURL,
+                      !RawFormat.isRaw(extension: photo.format),
+                      let source = try? Data(contentsOf: url,
+                                             options: [.mappedIfSafe]),
+                      let data = ImageEditor.renderTIFF16Data(
+                        data: source, edit: edit) {
+                tiff = (data, .standardOriginal)
+            } else if let preview = photo.previewData,
+                      let data = ImageEditor.renderTIFF16Data(
+                        data: preview, edit: edit) {
+                tiff = (data, RawFormat.isRaw(extension: photo.format)
+                        ? .embeddedPreview : .previewOnly)
+            } else {
+                tiff = nil
+            }
+            if let tiff {
+                guard ImageEditor.tiffBitsPerSample(tiff.data) == 16 else {
+                    throw WaslaError.renderFailed(name: photo.fileName)
+                }
+                let dims = Self.dimensions(ofData: tiff.data)
+                let written = try writeVerified(
+                    tiff.data, baseName: baseName,
+                    pathExtension: "tiff",
+                    expectedDimensions: dims ?? .zero,
+                    photoName: photo.fileName, directory: directory)
+                return Outcome(url: written.url, path: tiff.path,
+                               dimensions: written.dimensions,
+                               byteCount: written.byteCount,
+                               appliedEdit: edit,
+                               appliedPresetName: presetName)
+            }
+        }
+
         // 3) رسم كامل الدقة من المصدر الصحيح
         let rendered = try render(photo: photo, edit: edit)
         var image = rendered.cgImage
@@ -236,6 +284,18 @@ enum ExportEngine {
             throw WaslaError.unsupportedFormat(
                 extension: photo.format.uppercased())
         }
+    }
+
+    private static func dimensions(ofData data: Data) -> CGSize? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil)
+                as? [String: Any],
+              let w = (props[kCGImagePropertyPixelWidth as String]
+                as? NSNumber)?.doubleValue,
+              let h = (props[kCGImagePropertyPixelHeight as String]
+                as? NSNumber)?.doubleValue, w > 0, h > 0
+        else { return nil }
+        return CGSize(width: w, height: h)
     }
 
     // MARK: - نسخ الأصل
