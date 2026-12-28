@@ -98,6 +98,14 @@ struct EditorView: View {
     @State private var originalFramedKey: String?
     @State private var tool: Tool = .edit
     @State private var section: Section = .light
+    /// الإعداد المختار داخل القسم (تبويب فرعي بمنزلق واحد
+    /// كبير كما لايت روم، بدل قائمة منزلقات مزدحمة).
+    @State private var selectedControlID = "exposure"
+    /// تكبير المعاينة: 1 = ملاءمة، وأكثر حتى فحص التفاصيل.
+    @State private var zoomScale: CGFloat = 1
+    @State private var zoomOffset: CGSize = .zero
+    @State private var zoomGestureStart: CGFloat = 0
+    @State private var panStartOffset: CGSize?
     @State private var expandedSection: Section? = .light
     @State private var history = EditHistory()
     @State private var dragStart: EditSnapshot?
@@ -180,6 +188,17 @@ struct EditorView: View {
         case noise = "إزالة النويز"
         case optics = "البصريات"
         var id: String { rawValue }
+        var key: String {
+            switch self {
+            case .light: return "light"
+            case .color: return "color"
+            case .curve: return "curve"
+            case .effects: return "effects"
+            case .detail: return "detail"
+            case .noise: return "noise"
+            case .optics: return "optics"
+            }
+        }
         var icon: String {
             switch self {
             case .light: return "sun.max"
@@ -306,7 +325,7 @@ struct EditorView: View {
                 WaslaHairline()
             }
             compactPanel
-                .frame(height: tool == .edit ? 232 : 252)
+                .frame(height: tool == .edit ? 204 : 252)
             WaslaHairline()
             filmstripBar(thumbSize: 52)
             WaslaHairline()
@@ -442,44 +461,6 @@ struct EditorView: View {
         .accessibilityIdentifier("editor-before-after")
     }
 
-    /// أوتو داخل قسم الإضاءة (الشريط العلوي للمرجع بلا زر إضافي):
-    /// تحليل إضاءة ولون وزاوية فعلي كما كان.
-    private var autoRow: some View {
-        HStack(spacing: 8) {
-            if isAnalyzing {
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityLabel("جارٍ تحليل الأوتو")
-                Text("جارٍ التحليل…")
-                    .font(.subheadline)
-                    .foregroundStyle(WaslaTheme.textSecondary)
-                    .lineLimit(1)
-            } else {
-                Button {
-                    runAuto()
-                } label: {
-                    Label("أوتو", systemImage: "sparkles")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(WaslaTheme.accent)
-                .disabled(photo.previewData == nil)
-                .accessibilityIdentifier("editor-auto")
-                .accessibilityLabel("أوتو — إضاءة ولون وزاوية")
-            }
-            Spacer(minLength: 4)
-            if let preset = photo.appliedPresetName {
-                Text(preset)
-                    .font(.caption2)
-                    .foregroundStyle(WaslaTheme.textSecondary)
-                    .lineLimit(1)
-            }
-        }
-    }
-
     /// تصدير أحمر ممتلئ كما المرجع: يصدّر الصورة الحالية المعدّلة
     /// بنفس مسار التصدير الحالي ويفتح المشاركة، دون إغلاق المحرر
     /// ودون كسر حفظ «تم».
@@ -562,6 +543,16 @@ struct EditorView: View {
                       width: width, height: height)
     }
 
+    /// حدود سحب المكبّرة: لا تخرج الصورة عن المساحة أكثر
+    /// مما يسمح به حجمها المكبر.
+    private func clampedZoomOffset(_ offset: CGSize, rect: CGRect,
+                                   area: CGSize) -> CGSize {
+        let maxX = max(0, (rect.width * zoomScale - area.width) / 2)
+        let maxY = max(0, (rect.height * zoomScale - area.height) / 2)
+        return CGSize(width: min(max(offset.width, -maxX), maxX),
+                      height: min(max(offset.height, -maxY), maxY))
+    }
+
     private var imageArea: some View {
         GeometryReader { geometry in
             let pad: CGFloat = isCompact ? 0 : 14
@@ -579,6 +570,9 @@ struct EditorView: View {
                 * CGFloat(min(0.95, max(0.05, splitFraction)))
             ZStack(alignment: .topLeading) {
                 Color.black
+                // طبقات الصورة والمقارنة والشبكة تكبر معًا
+                // بالقرص، والشارة والأزرار خارج التكبير.
+                Group {
                 if let rendered {
                     Image(uiImage: rendered)
                         .resizable()
@@ -644,18 +638,22 @@ struct EditorView: View {
                         .foregroundStyle(.black)
                         .frame(width: 34, height: 34)
                         .background(.white, in: Circle())
+                        .scaleEffect(1 / max(zoomScale, 1))
                         .position(x: splitX, y: rect.midY)
                         .accessibilityIdentifier("editor-compare-divider")
                         .accessibilityLabel("مقبض مقارنة قبل وبعد")
                     compareLabel("قبل",
                                  identifier: "editor-compare-before-label")
+                        .scaleEffect(1 / max(zoomScale, 1))
                         .position(x: rect.minX + 34, y: rect.minY + 20)
                     compareLabel("بعد",
                                  identifier: "editor-compare-after-label")
+                        .scaleEffect(1 / max(zoomScale, 1))
                         .position(x: rect.maxX - 34, y: rect.minY + 20)
                 } else if pressOriginal {
                     compareLabel("قبل",
                                  identifier: "editor-compare-before-label")
+                        .scaleEffect(1 / max(zoomScale, 1))
                         .position(x: rect.minX + 34, y: rect.minY + 20)
                 }
                 // شبكة القص لا تتداخل مع المقارنة أبدًا.
@@ -678,6 +676,9 @@ struct EditorView: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }
+                }
+                .scaleEffect(zoomScale)
+                .offset(zoomOffset)
                 HStack {
                     Text(sourceBadgeText)
                         .font(.caption2.weight(.semibold))
@@ -704,13 +705,38 @@ struct EditorView: View {
                                   y: geometry.size.height - 34)
                         .accessibilityLabel("جارٍ تحميل الصورة")
                 }
+                if zoomScale > 1.02 {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            zoomScale = 1
+                            zoomOffset = .zero
+                        }
+                        rerender()
+                    } label: {
+                        Label("ملاءمة \(Int((zoomScale * 100).rounded()))%",
+                              systemImage: "arrow.down.right.and.arrow.up.left")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .background(.black.opacity(0.6), in: Capsule())
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .position(x: geometry.size.width - 76,
+                              y: geometry.size.height - 34)
+                    .accessibilityIdentifier("editor-zoom-fit")
+                    .accessibilityLabel("العودة لملاءمة الصورة")
+                }
             }
             .environment(\.layoutDirection, .leftToRight)
+            .accessibilityIdentifier("editor-image-area")
             .contentShape(Rectangle())
             .gesture(
                 LongPressGesture(minimumDuration: 0.25)
                     .onChanged { _ in
-                        if !compareSplit {
+                        if !compareSplit && zoomScale <= 1.02 {
                             ensureOriginalFramed()
                             pressOriginal = true
                         }
@@ -718,21 +744,84 @@ struct EditorView: View {
                     .onEnded { _ in pressOriginal = false }
             )
             .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
+                MagnifyGesture()
                     .onChanged { value in
-                        guard compareSplit else { return }
-                        let fraction = (value.location.x - rect.minX)
-                            / max(1, rect.width)
-                        splitFraction = Double(
-                            min(0.95, max(0.05, fraction)))
+                        if zoomGestureStart == 0 {
+                            zoomGestureStart = zoomScale
+                        }
+                        zoomScale = min(8, max(1, zoomGestureStart
+                                               * value.magnification))
+                        zoomOffset = clampedZoomOffset(
+                            zoomOffset, rect: rect,
+                            area: geometry.size)
+                    }
+                    .onEnded { _ in
+                        zoomGestureStart = 0
+                        if zoomScale <= 1.02 {
+                            zoomScale = 1
+                            zoomOffset = .zero
+                        }
+                        // معاينة عالية الدقة عند التكبير
+                        rerender()
                     }
             )
             .simultaneousGesture(
-                DragGesture(minimumDistance: 70)
+                TapGesture(count: 2)
+                    .onEnded {
+                        if zoomScale > 1.02 {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                zoomScale = 1
+                                zoomOffset = .zero
+                            }
+                        } else {
+                            // نقر مزدوج: ملاءمة <-> 100% تقريبًا
+                            let pixelWidth = rendered?.size.width
+                                ?? rect.width * 2
+                            let hundred = pixelWidth
+                                / max(rect.width, 1)
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                zoomScale = min(8, max(2, hundred))
+                                zoomOffset = .zero
+                            }
+                        }
+                        rerender()
+                    }
+            )
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if compareSplit {
+                            // مقبض المقارنة في إحداثيات ما قبل
+                            // التكبير: نعكس التحويل عن موقع اللمس
+                            let center = CGPoint(
+                                x: geometry.size.width / 2,
+                                y: geometry.size.height / 2)
+                            let unzoomedX = center.x
+                                + (value.location.x - center.x
+                                   - zoomOffset.width) / max(zoomScale, 1)
+                            let fraction = (unzoomedX - rect.minX)
+                                / max(1, rect.width)
+                            splitFraction = Double(
+                                min(0.95, max(0.05, fraction)))
+                        } else if zoomScale > 1.02 {
+                            if panStartOffset == nil {
+                                panStartOffset = zoomOffset
+                            }
+                            let start = panStartOffset ?? .zero
+                            zoomOffset = clampedZoomOffset(
+                                CGSize(
+                                    width: start.width
+                                        + value.translation.width,
+                                    height: start.height
+                                        + value.translation.height),
+                                rect: rect, area: geometry.size)
+                        }
+                    }
                     .onEnded { value in
-                        // تنقل بالسحب بين صور الجلسة، لا أثناء
-                        // مقارنة قبل/بعد حتى لا يتعارض مع المقبض.
-                        guard !compareSplit,
+                        panStartOffset = nil
+                        // تنقل بالسحب بين صور الجلسة عند
+                        // الملاءمة فقط، لا أثناء مقارنة أو تكبير.
+                        guard !compareSplit, zoomScale <= 1.02,
                               abs(value.translation.width) > 70,
                               abs(value.translation.height) < 60,
                               let index = currentIndex else { return }
@@ -1056,12 +1145,34 @@ struct EditorView: View {
         }
     }
 
-    /// تبويبات أقسام آيفون بخط أحمر تحت المفعّل كما المرجع.
+    /// أقسام سفلية بأيقونة واسم كما لايت روم (بهوية وَصلة):
+    /// تلقائي فعل فوري، ثم الأقسام، والمفعّل أحمر بخلفية.
     private var sectionTabs: some View {
-        HStack(spacing: 0) {
-            ForEach(Section.allCases) { item in
-                sectionTab(item)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                Button {
+                    runAuto()
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "wand.and.stars")
+                            .font(.system(size: 18))
+                        Text("تلقائي")
+                            .font(.caption2)
+                            .lineLimit(1)
+                    }
+                    .frame(minWidth: 62, minHeight: 52)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(WaslaTheme.textSecondary)
+                .disabled(photo.previewData == nil || isAnalyzing)
+                .accessibilityIdentifier("editor-auto")
+                .accessibilityLabel("تلقائي — إضاءة ولون ونويز")
+                ForEach(Section.allCases) { item in
+                    sectionTab(item)
+                }
             }
+            .padding(.horizontal, 6)
         }
         .background(WaslaTheme.background)
     }
@@ -1071,25 +1182,40 @@ struct EditorView: View {
         return Button {
             section = item
             expandedSection = item
+            selectedControlID = Self.defaultControlID(for: item)
         } label: {
-            VStack(spacing: 5) {
+            VStack(spacing: 3) {
+                Image(systemName: item.icon)
+                    .font(.system(size: 18))
                 Text(item.rawValue)
-                    .font(.footnote.weight(isSelected ? .semibold
+                    .font(.caption2.weight(isSelected ? .semibold
                                                       : .regular))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Rectangle()
-                    .fill(isSelected ? WaslaTheme.accent : Color.clear)
-                    .frame(height: 2)
             }
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(minWidth: 68, minHeight: 52)
+            .background(isSelected ? WaslaTheme.panelElevated
+                                   : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 10))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(isSelected ? WaslaTheme.accent
                                     : WaslaTheme.textSecondary)
+        .accessibilityIdentifier("editor-section-\(item.key)")
         .accessibilityLabel(item.rawValue)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private static func defaultControlID(for section: Section) -> String {
+        switch section {
+        case .light: return "exposure"
+        case .color: return "temperature"
+        case .curve: return "curve"
+        case .effects: return "texture"
+        case .detail: return "sharpness"
+        case .noise: return "noise-luminance"
+        case .optics: return "optics"
+        }
     }
 
     /// قسم قابل للطي في لوحة الآيباد: أيقونة واسم وسهم،
@@ -1100,6 +1226,7 @@ struct EditorView: View {
             Button {
                 section = item
                 expandedSection = isOpen ? nil : item
+                selectedControlID = Self.defaultControlID(for: item)
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: item.icon)
@@ -1120,6 +1247,7 @@ struct EditorView: View {
             .buttonStyle(.plain)
             .foregroundStyle(WaslaTheme.textPrimary)
             .padding(.horizontal, 14)
+            .accessibilityIdentifier("editor-section-\(item.key)")
             .accessibilityLabel(item.rawValue)
             .accessibilityValue(isOpen ? "مفتوح" : "مطوي")
             if isOpen {
@@ -1132,74 +1260,182 @@ struct EditorView: View {
         }
     }
 
-    /// منزلقات كل قسم — نفس القيم والمديات السابقة، زائد
-    /// الأبيض/الأسود اللذين صارا يعملان في محرك التعديل.
+    /// تبويبات فرعية فوق منزلق واحد كبير لكل إعداد، كما
+    /// لايت روم: القسم يفتح على إعداداته نصوصًا قابلة للتمرير
+    /// والمختار تحته خط أحمر ومنزلقه وحده بقيمة واضحة.
+    /// كل الأدوات السابقة باقية (HSL/تدرج/منحنى/نويز/بصريات).
+    private struct ControlTab: Identifiable {
+        let id: String
+        let title: String
+    }
+
+    private func controlTabs(for item: Section) -> [ControlTab] {
+        switch item {
+        case .light:
+            return [("exposure", "التعريض"), ("contrast", "التباين"),
+                    ("highlights", "الإضاءات"), ("shadows", "الظلال"),
+                    ("whites", "الأبيض"), ("blacks", "الأسود")]
+                .map { ControlTab(id: $0.0, title: $0.1) }
+        case .color:
+            return [("temperature", "الحرارة"), ("tint", "الصبغة"),
+                    ("vibrance", "الحيوية"), ("saturation", "التشبع"),
+                    ("hsl", "مزج الألوان"), ("grading", "تدرج الألوان")]
+                .map { ControlTab(id: $0.0, title: $0.1) }
+        case .curve:
+            return [ControlTab(id: "curve", title: "منحنى الدرجات")]
+        case .effects:
+            return [("texture", "الملمس"), ("clarity", "الوضوح"),
+                    ("dehaze", "إزالة الضباب"),
+                    ("vignette", "تظليل الحواف")]
+                .map { ControlTab(id: $0.0, title: $0.1) }
+        case .detail:
+            return [("sharpness", "الحدة"),
+                    ("detail-keep", "حفظ التفاصيل")]
+                .map { ControlTab(id: $0.0, title: $0.1) }
+        case .noise:
+            return [("noise-luminance", "نويز الإضاءة"),
+                    ("noise-color", "نويز اللون"),
+                    ("noise-detail", "حفظ التفاصيل")]
+                .map { ControlTab(id: $0.0, title: $0.1) }
+        case .optics:
+            return [ControlTab(id: "optics", title: "البصريات")]
+        }
+    }
+
     @ViewBuilder
     private func sectionSliders(_ item: Section) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            switch item {
-            case .light:
-                autoRow
-                sliderRow("التعريض", \.exposure, -3...3, format: .exposure)
+        let tabs = controlTabs(for: item)
+        let activeID = tabs.contains { $0.id == selectedControlID }
+            ? selectedControlID : (tabs.first?.id ?? "")
+        VStack(alignment: .leading, spacing: 8) {
+            if tabs.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 18) {
+                        ForEach(tabs) { tab in
+                            let isSelected = tab.id == activeID
+                            Button {
+                                selectedControlID = tab.id
+                            } label: {
+                                VStack(spacing: 5) {
+                                    Text(tab.title)
+                                        .font(.subheadline.weight(
+                                            isSelected ? .semibold
+                                                       : .regular))
+                                        .lineLimit(1)
+                                    Rectangle()
+                                        .fill(isSelected
+                                              ? WaslaTheme.accent
+                                              : Color.clear)
+                                        .frame(height: 2)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(isSelected
+                                             ? WaslaTheme.textPrimary
+                                             : WaslaTheme.textSecondary)
+                            .accessibilityIdentifier(
+                                "editor-subtab-\(tab.id)")
+                            .accessibilityLabel(tab.title)
+                            .accessibilityAddTraits(
+                                isSelected ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+            controlContent(item, activeID: activeID)
+        }
+    }
+
+    @ViewBuilder
+    private func controlContent(_ item: Section,
+                                activeID: String) -> some View {
+        switch item {
+        case .light:
+            switch activeID {
+            case "contrast":
                 sliderRow("التباين", \.contrast, -100...100, format: .signed)
+            case "highlights":
                 sliderRow("الإضاءات العالية", \.highlights, -100...100,
                           format: .signed)
+            case "shadows":
                 sliderRow("الظلال", \.shadows, -100...100, format: .signed)
+            case "whites":
                 sliderRow("الأبيض", \.whites, -100...100, format: .signed)
+            case "blacks":
                 sliderRow("الأسود", \.blacks, -100...100, format: .signed)
-            case .curve:
-                CurveEditorView(points: $photo.edit.curvePoints,
-                                onEditingChanged: sliderEditingChanged)
-            case .color:
-                Text("توازن الأبيض")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
+            default:
+                sliderRow("التعريض", \.exposure, -3...3, format: .exposure)
+            }
+        case .curve:
+            CurveEditorView(points: $photo.edit.curvePoints,
+                            onEditingChanged: sliderEditingChanged)
+        case .color:
+            switch activeID {
+            case "tint":
+                sliderRow("الصبغة", \.tint, -100...100, format: .signed,
+                          gradient: [.green, .white, .purple])
+            case "vibrance":
+                sliderRow("الحيوية", \.vibrance, -100...100, format: .signed)
+            case "saturation":
+                sliderRow("التشبع", \.saturation, -100...100,
+                          format: .signed)
+            case "hsl":
+                HSLPanel(hsl: $photo.edit.hsl,
+                         onEditingChanged: sliderEditingChanged)
+            case "grading":
+                GradingPanel(grading: $photo.edit.grading,
+                             onEditingChanged: sliderEditingChanged)
+            default:
                 sliderRow("الحرارة", \.temperature, -2000...2000,
                           format: .signed,
                           gradient: [.blue, .cyan, .white, .yellow, .orange])
-                sliderRow("الصبغة", \.tint, -100...100, format: .signed,
-                          gradient: [.green, .white, .purple])
-                sliderRow("الحيوية", \.vibrance, -100...100, format: .signed)
-                sliderRow("التشبع", \.saturation, -100...100, format: .signed)
-                HSLPanel(hsl: $photo.edit.hsl,
-                         onEditingChanged: sliderEditingChanged)
-                GradingPanel(grading: $photo.edit.grading,
-                             onEditingChanged: sliderEditingChanged)
-            case .effects:
-                sliderRow("الملمس", \.texture, -100...100, format: .signed)
+            }
+        case .effects:
+            switch activeID {
+            case "clarity":
                 sliderRow("الوضوح", \.clarity, -100...100, format: .signed)
+            case "dehaze":
                 sliderRow("إزالة الضباب", \.dehaze, -100...100,
                           format: .signed)
+            case "vignette":
                 sliderRow("تظليل الحواف", \.vignette, -100...100,
                           format: .signed)
-            case .optics:
-                opticsPanel
-            case .detail:
-                sliderRow("الحدة", \.sharpness, 0...100, format: .plain)
+            default:
+                sliderRow("الملمس", \.texture, -100...100, format: .signed)
+            }
+        case .optics:
+            opticsPanel
+        case .detail:
+            if activeID == "detail-keep" {
                 sliderRow("حفظ التفاصيل", \.noiseDetail, 0...100,
                           format: .plain, resetValue: 50)
-                pixelPreviewButton
-            case .noise:
-                noiseModeRow
-                suggestedNoiseRow
-                sliderRow("ضوضاء الإضاءة", \.noiseReduction, 0...100,
-                          format: .plain)
+            } else {
+                sliderRow("الحدة", \.sharpness, 0...100, format: .plain)
+            }
+            pixelPreviewButton
+        case .noise:
+            noiseModeRow
+            suggestedNoiseRow
+            switch activeID {
+            case "noise-color":
                 sliderRow("ضوضاء اللون", \.colorNoiseReduction, 0...100,
                           format: .plain)
+            case "noise-detail":
                 sliderRow("حفظ التفاصيل", \.noiseDetail, 0...100,
                           format: .plain, resetValue: 50)
-                pixelPreviewButton
-                Text(sourceBadgeText)
+            default:
+                sliderRow("ضوضاء الإضاءة", \.noiseReduction, 0...100,
+                          format: .plain)
+            }
+            pixelPreviewButton
+            if let exif, !exif.detailParts.isEmpty {
+                Text(exif.detailParts.joined(separator: " • "))
                     .font(.caption2)
                     .foregroundStyle(WaslaTheme.textSecondary)
                     .lineLimit(2)
-                if let exif, !exif.detailParts.isEmpty {
-                    Text(exif.detailParts.joined(separator: " • "))
-                        .font(.caption2)
-                        .foregroundStyle(WaslaTheme.textSecondary)
-                        .lineLimit(2)
-                        .environment(\.layoutDirection, .leftToRight)
-                }
+                    .environment(\.layoutDirection, .leftToRight)
             }
         }
     }
@@ -1394,10 +1630,25 @@ struct EditorView: View {
 
     // MARK: - الفلاتر والتقييم
 
-    /// تصحيح بصري: يعمل عند فك RAW إن عرض النظام مفاتيحه،
-    /// ويُصرّح بذلك بدل ادعاء أثر على JPEG.
+    /// بصريات بمفتاحين كما لايت روم، وكلاهما يعمل فعليًا
+    /// في المعاينة والتصدير RAW وJPEG (ImageEditor)، زائد
+    /// مفاتيح فك RAW النظامية إن عرضها النظام. لا منزلق وهمي.
     private var opticsPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: Binding(
+                get: { photo.edit.chromaticAberration > 0 },
+                set: { value in
+                    performChange {
+                        photo.edit.chromaticAberration = value ? 100 : 0
+                    }
+                })) {
+                Text("إزالة الانحراف اللوني")
+                    .font(.subheadline)
+                    .lineLimit(1)
+            }
+            .tint(WaslaTheme.accent)
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("editor-remove-chromatic")
             Toggle(isOn: Binding(
                 get: { photo.edit.lensCorrection },
                 set: { value in
@@ -1410,22 +1661,11 @@ struct EditorView: View {
             .tint(WaslaTheme.accent)
             .frame(minHeight: 44)
             .accessibilityIdentifier("editor-lens-correction")
-            sliderRow("الانحراف اللوني", \.chromaticAberration,
-                      0...100, format: .plain)
-            Text(opticsNote)
+            Text("إزالة الانحراف تزيل الهالات اللونية عند الحواف، وتصحيح العدسة يخفف التشوه وتظليل الزوايا بمعالجة على الجهاز في المعاينة والتصدير معًا — ليس ملف عدسة معايرًا لكل عدسة.")
                 .font(.caption2)
                 .foregroundStyle(WaslaTheme.textSecondary)
                 .lineLimit(3)
         }
-    }
-
-    private var opticsNote: String {
-        if RawFormat.isRaw(extension: photo.format) {
-            return rawDecodable == true
-                ? "يطبق أثناء فك RAW الأصلي إن عرض النظام مفاتيح التصحيح لهذا الملف، ويظهر أثره في التصدير ومعاينة 100% لا في المعاينة السريعة."
-                : "النظام لا يفك هذا RAW، فالتصحيح البصري بلا أثر على المعاينة المدمجة."
-        }
-        return "التصحيح البصري لملفات RAW عند فكها؛ هذا الملف ليس RAW فلا أثر له هنا."
     }
 
     private var presetPanel: some View {
@@ -1880,6 +2120,8 @@ struct EditorView: View {
     /// تجهيز الصورة الحالية: أصل قبل/بعد، EXIF حقيقي من الملف،
     /// ثم رسم المعاينة المعدّلة.
     private func loadCurrentPhoto() {
+        zoomScale = 1
+        zoomOffset = .zero
         // لا فك كامل الدقة على الخيط الرئيسي عند الفتح:
         // الأصل المعروض ومصدر رسم المعاينة نسخة 1600px
         // تُجهز في الخلفية، والتصدير من الأصل الكامل دائمًا.
@@ -1955,14 +2197,16 @@ struct EditorView: View {
         renderWorkTask?.cancel()
         renderGeneration += 1
         let generation = renderGeneration
-        guard let data = previewSourceData ?? photo.previewData else {
+        let zoomed = zoomScale > 1.05
+        guard let data = (zoomed ? photo.previewData : nil)
+            ?? previewSourceData ?? photo.previewData else {
             rendered = nil
             histogram = HistogramData()
             return
         }
         let edit = photo.edit
         let name = photo.fileName
-        if edit.isNeutral, original != nil {
+        if edit.isNeutral, original != nil, !zoomed {
             // وصفة محايدة: ناتج محرك التعديل هو الأصل نفسه
             // بايتًا ببايت (كل طبقاته محروسة بصفر/تعطيل)، فلا
             // رسم Core Image عند الفتح أصلًا؛ الهيستوغرام وحده
@@ -1999,7 +2243,8 @@ struct EditorView: View {
                 }
                 let image = ImageEditor.renderPreview(
                     data: data, edit: edit,
-                    maxDimension: dragging ? 900 : 1600,
+                    maxDimension: dragging ? 900
+                        : (zoomed ? 3200 : 1600),
                     forceFastNoise: dragging)
                 // الهيستوغرام بعد الإفلات فقط: حسابه كل حركة
                 // سحب عمل زائد لا يراه المصور وهو يسحب.

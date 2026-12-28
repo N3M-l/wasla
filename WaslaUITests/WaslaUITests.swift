@@ -359,6 +359,38 @@ extension WaslaUITests {
 
     /// مكتبة مزروعة بصور فعلية عبر مسار الاستيراد الحقيقي:
     /// شبكة، فتح محرر، رجوع، تحديد الكل، وورقة تعديل وتصدير.
+    /// تمرير حتى يصير العنصر قابلًا للضغط: تبويبات آيفون
+    /// أفقية أسفل الصورة، وأقسام آيباد عمودية في لوحتها —
+    /// دون سحب الصورة نفسها فيتبدل موضعها.
+    private func scrollUntilHittable(_ app: XCUIApplication,
+                                     _ element: XCUIElement,
+                                     attempts: Int = 5) -> Bool {
+        for attempt in 0..<attempts {
+            if element.exists && element.isHittable { return true }
+            if element.exists && element.frame.width > 180 {
+                // لوحة جانبية: اسحب داخلها لأعلى/لأسفل بالتناوب
+                let from = CGVector(dx: 0.82, dy: attempt % 2 == 0 ? 0.65 : 0.35)
+                let to = CGVector(dx: 0.82, dy: attempt % 2 == 0 ? 0.35 : 0.65)
+                app.coordinate(withNormalizedOffset: from)
+                    .press(forDuration: 0.05,
+                           thenDragTo: app.coordinate(
+                               withNormalizedOffset: to))
+            } else {
+                // شريط تبويبات أفقي
+                let from = CGVector(dx: attempt % 2 == 0 ? 0.75 : 0.25,
+                                    dy: 0.62)
+                let to = CGVector(dx: attempt % 2 == 0 ? 0.25 : 0.75,
+                                  dy: 0.62)
+                app.coordinate(withNormalizedOffset: from)
+                    .press(forDuration: 0.05,
+                           thenDragTo: app.coordinate(
+                               withNormalizedOffset: to))
+            }
+            Thread.sleep(forTimeInterval: 0.4)
+        }
+        return element.exists && element.isHittable
+    }
+
     func testSeededLibraryEditorAndExportSheet() {
         let app = XCUIApplication()
         app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo"]
@@ -396,15 +428,70 @@ extension WaslaUITests {
                 "editor-compare-before-label"].firstMatch.exists,
             "عنوان قبل يجب أن يختفي بعد إغلاق المقارنة")
 
+        // كل قسم يُفتح ويُلتقط: أقسام بأيقونات وتبويبات فرعية
+        // بمنزلق واحد كما لايت روم، بلا زر ميت.
+        for key in ["light", "color", "effects", "detail",
+                    "optics", "curve"] {
+            let tab = app.buttons["editor-section-\(key)"].firstMatch
+            _ = tab.waitForExistence(timeout: 5)
+            let ready = scrollUntilHittable(app, tab)
+            XCTAssertTrue(ready, "قسم \(key) يجب أن يُفتح")
+            if ready {
+                tab.tap()
+                Thread.sleep(forTimeInterval: 0.5)
+                attachScreenshot(of: app, name: "08c-editor-\(key)")
+            }
+        }
+        // البصريات بمفتاحين مفعّلين يعملان
+        let opticsTab = app.buttons["editor-section-optics"].firstMatch
+        if opticsTab.exists && opticsTab.isHittable {
+            opticsTab.tap()
+            for identifier in ["editor-remove-chromatic",
+                               "editor-lens-correction"] {
+                let toggle = app.switches[identifier].firstMatch
+                XCTAssertTrue(toggle.waitForExistence(timeout: 5),
+                              "\(identifier) يجب أن يظهر")
+                XCTAssertTrue(toggle.isEnabled)
+                toggle.tap()
+            }
+            attachScreenshot(of: app, name: "08d-editor-optics-on")
+        }
+        // القص: تدوير وقلب أفقي وعمودي قابلة للضغط فعليًا
+        let cropTool = app.buttons["قص"].firstMatch
+        XCTAssertTrue(cropTool.waitForExistence(timeout: 5)
+                      && cropTool.isHittable,
+                      "أداة القص يجب أن تُفتح")
+        cropTool.tap()
+        for identifier in ["editor-crop-rotate",
+                           "editor-crop-flip-horizontal",
+                           "editor-crop-flip-vertical"] {
+            let button = app.buttons[identifier].firstMatch
+            var ready = button.waitForExistence(timeout: 5)
+                && button.isHittable
+            for _ in 0..<3 where !ready {
+                app.swipeUp()
+                ready = button.exists && button.isHittable
+            }
+            XCTAssertTrue(ready, "\(identifier) يجب أن يكون قابلًا للضغط")
+            if ready { button.tap() }
+        }
+        attachScreenshot(of: app, name: "08e-editor-crop-geometry")
+        // تكبير بنقر مزدوج وعودة واضحة للملاءمة
+        app.coordinate(withNormalizedOffset:
+            CGVector(dx: 0.5, dy: 0.3)).doubleTap()
+        let fit = app.buttons["editor-zoom-fit"].firstMatch
+        XCTAssertTrue(fit.waitForExistence(timeout: 5),
+                      "زر الملاءمة يجب أن يظهر بعد التكبير")
+        attachScreenshot(of: app, name: "08f-editor-zoomed")
+        if fit.exists && fit.isHittable { fit.tap() }
+        let editTool = app.buttons["تعديل"].firstMatch
+        if editTool.exists && editTool.isHittable { editTool.tap() }
+
         // النويز التلقائي يعمل دائمًا: قسم إزالة النويز وزر
         // تطبيقه مفعّل (ISO أو تحليل صورة) لا معطّل.
-        let noiseTab = app.buttons["إزالة النويز"].firstMatch
-        var noiseTabReady = noiseTab.waitForExistence(timeout: 5)
-            && noiseTab.isHittable
-        for _ in 0..<3 where !noiseTabReady {
-            app.swipeUp()
-            noiseTabReady = noiseTab.exists && noiseTab.isHittable
-        }
+        let noiseTab = app.buttons["editor-section-noise"].firstMatch
+        _ = noiseTab.waitForExistence(timeout: 5)
+        let noiseTabReady = scrollUntilHittable(app, noiseTab)
         XCTAssertTrue(noiseTabReady, "قسم إزالة النويز يجب أن يُفتح")
         if noiseTabReady {
             noiseTab.tap()

@@ -325,15 +325,21 @@ struct CropPanel: View {
                 onEditingChanged: onEditingChanged)
             aspectChips
             HStack(spacing: 8) {
-                cropAction(icon: "rotate.right", label: "تدوير") {
+                cropAction(icon: "rotate.right", label: "تدوير",
+                           identifier: "editor-crop-rotate",
+                           isActive: crop.quarterTurns != 0) {
                     change { crop.quarterTurns = (crop.quarterTurns + 1) % 4 }
                 }
                 cropAction(icon: "arrow.left.and.right.righttriangle.left.righttriangle.right",
-                           label: "قلب أفقي") {
+                           label: "قلب أفقي",
+                           identifier: "editor-crop-flip-horizontal",
+                           isActive: crop.flipHorizontal) {
                     change { crop.flipHorizontal.toggle() }
                 }
                 cropAction(icon: "arrow.up.and.down.righttriangle.up.righttriangle.down",
-                           label: "قلب عمودي") {
+                           label: "قلب عمودي",
+                           identifier: "editor-crop-flip-vertical",
+                           isActive: crop.flipVertical) {
                     change { crop.flipVertical.toggle() }
                 }
             }
@@ -438,6 +444,7 @@ struct CropPanel: View {
     }
 
     private func cropAction(icon: String, label: String,
+                            identifier: String, isActive: Bool,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
@@ -448,15 +455,21 @@ struct CropPanel: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, minHeight: 56)
-            .background(WaslaTheme.background,
+            .background(isActive ? WaslaTheme.accentSoft
+                                 : WaslaTheme.background,
                         in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(WaslaTheme.hairline, lineWidth: 1))
+                .strokeBorder(isActive ? WaslaTheme.accent
+                                       : WaslaTheme.hairline,
+                              lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(WaslaTheme.textPrimary)
+        .foregroundStyle(isActive ? WaslaTheme.accent
+                                  : WaslaTheme.textPrimary)
+        .accessibilityIdentifier(identifier)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     private func change(_ mutate: () -> Void) {

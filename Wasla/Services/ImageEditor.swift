@@ -231,8 +231,75 @@ enum ImageEditor {
         // قناع اللاعب (المرحلة 07) قبل القص حتى يتبع الشخص
         // في إحداثيات الصورة الكاملة؛ بلا شخص مكتشف لا أثر
         image = PersonMaskEngine.apply(edit: e, to: image)
+        // البصريات تعمل في كل مسار (معاينة/تصدير، RAW وJPEG):
+        // كانت مشروطة بمفاتيح CIRAWFilter قد لا يعرضها النظام
+        // فتبدو ميتة. هنا معالجة حقيقية على الجهاز دائمًا،
+        // ومفاتيح RAW النظامية تُضبط أيضًا عند توفرها.
+        if e.chromaticAberration > 0 {
+            image = removeChromaticAberration(
+                image, strength: e.chromaticAberration / 100)
+        }
+        if e.lensCorrection {
+            image = correctLens(image)
+        }
         // القص والقلب والتدوير الربعي أخيرًا (غير مدمر)
         image = applyCrop(e.crop, to: image)
+        return image
+    }
+
+    /// إزالة انحراف لوني حقيقية (defringe): الحواف القوية هي
+    /// مواضع الهالات اللونية، فنمزج نسخة رمادية فوق الصورة
+    /// بقناع حواف مموّه — تختفي الهالة ويبقى لون المناطق
+    /// المسطحة كما هو. تعمل على أي مصدر لا RAW فقط.
+    static func removeChromaticAberration(_ input: CIImage,
+                                          strength: Double) -> CIImage {
+        let amount = min(max(strength, 0), 1)
+        guard amount > 0 else { return input }
+        let grayFilter = CIFilter.colorControls()
+        grayFilter.inputImage = input
+        grayFilter.saturation = 0
+        guard let gray = grayFilter.outputImage else { return input }
+        let edges = CIFilter.edges()
+        edges.inputImage = input
+        edges.intensity = Float(2.5 * amount)
+        guard let edgeImage = edges.outputImage else { return input }
+        let blur = CIFilter.gaussianBlur()
+        blur.inputImage = edgeImage
+        blur.radius = 2
+        guard let mask = blur.outputImage?
+            .cropped(to: input.extent) else { return input }
+        let blend = CIFilter.blendWithMask()
+        blend.inputImage = gray
+        blend.backgroundImage = input
+        blend.maskImage = mask
+        return blend.outputImage?.cropped(to: input.extent) ?? input
+    }
+
+    /// تصحيح عدسة تقريبي على الجهاز: فكّ تشوه برميلي خفيف
+    /// ورفع تظليل الزوايا. ليس ملف عدسة معايرًا لكل عدسة،
+    /// والواجهة تصرّح بذلك؛ لكنه أثر حقيقي في المعاينة
+    /// والتصدير لا مفتاح ميت.
+    static func correctLens(_ input: CIImage) -> CIImage {
+        let extent = input.extent
+        guard extent.width > 0, extent.height > 0 else { return input }
+        var image = input
+        let distortion = CIFilter.bumpDistortion()
+        distortion.inputImage = image
+        distortion.center = CGPoint(x: extent.midX, y: extent.midY)
+        distortion.radius = Float(max(extent.width, extent.height) * 0.85)
+        distortion.scale = -0.12
+        if let corrected = distortion.outputImage {
+            image = corrected.cropped(to: extent)
+        }
+        let vignette = CIFilter.vignetteEffect()
+        vignette.inputImage = image
+        vignette.center = CGPoint(x: extent.midX, y: extent.midY)
+        vignette.radius = Float(max(extent.width, extent.height) * 0.8)
+        vignette.intensity = -0.45
+        vignette.falloff = 0.6
+        if let brightened = vignette.outputImage {
+            image = brightened.cropped(to: extent)
+        }
         return image
     }
 
@@ -258,18 +325,19 @@ enum ImageEditor {
                                       y: -rect.origin.y))
         }
         if clamped.flipHorizontal || clamped.flipVertical {
+            // مصفوفة صريحة حول مركز الامتداد: الصياغة السابقة
+            // (إزاحة ثم قياس) كانت تترك الامتداد بأصل سالب
+            // بعيد عن الصفر، فتضيع الصورة خارج إطار الرسم
+            // في المعاينة وتبدو الأزرار ميتة. هنا الامتداد
+            // نفسه قبل القلب وبعده تمامًا.
             let extent = image.extent
-            var transform = CGAffineTransform.identity
-            if clamped.flipHorizontal {
-                transform = transform
-                    .translatedBy(x: extent.width, y: 0)
-                    .scaledBy(x: -1, y: 1)
-            }
-            if clamped.flipVertical {
-                transform = transform
-                    .translatedBy(x: 0, y: extent.height)
-                    .scaledBy(x: 1, y: -1)
-            }
+            let transform = CGAffineTransform(
+                a: clamped.flipHorizontal ? -1 : 1, b: 0,
+                c: 0, d: clamped.flipVertical ? -1 : 1,
+                tx: clamped.flipHorizontal
+                    ? extent.minX + extent.maxX : 0,
+                ty: clamped.flipVertical
+                    ? extent.minY + extent.maxY : 0)
             image = image.transformed(by: transform)
         }
         let turns = ((clamped.quarterTurns % 4) + 4) % 4
@@ -279,10 +347,16 @@ enum ImageEditor {
             let angle = -CGFloat(turns) * .pi / 2
             image = image.transformed(
                 by: CGAffineTransform(rotationAngle: angle))
-            let extent = image.extent
+        }
+        // تطبيع الأصل لصفر دائمًا بعد أي هندسة (قص/قلب/تدوير
+        // فوق امتداد استقامة منزاح) حتى يرسم إطار المعاينة
+        // والتصدير الصورة كاملة لا جزءًا منزاحًا منها.
+        let finalExtent = image.extent
+        if finalExtent.origin.x != 0 || finalExtent.origin.y != 0 {
             image = image.transformed(
-                by: CGAffineTransform(translationX: -extent.origin.x,
-                                      y: -extent.origin.y))
+                by: CGAffineTransform(
+                    translationX: -finalExtent.origin.x,
+                    y: -finalExtent.origin.y))
         }
         return image
     }
