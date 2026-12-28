@@ -24,6 +24,16 @@ jobs:
           done
           ls -lh "$ICONDIR"
 
+      - name: Build bundled AI denoise model (NAFNet Core ML, offline in app)
+        run: |
+          curl -L --fail -o /tmp/NAFNet-SIDD-width32.pth https://huggingface.co/nyanko7/nafnet-models/resolve/08e8c701eb662688cccda3bf3074e90e902bcd3b/NAFNet-SIDD-width32.pth
+          echo "89c70e808d1783b6c07911306e106aaf0d4f7f3da8c61078b99ff7f8929a26f4  /tmp/NAFNet-SIDD-width32.pth" | shasum -a 256 -c -
+          python3 -m pip install torch coremltools
+          python3 Tools/convert_nafnet.py /tmp/NAFNet-SIDD-width32.pth Wasla/Resources/NAFNetDenoise.mlpackage
+          test -f Wasla/Resources/NAFNetDenoise.mlpackage/Manifest.json
+          test -f Wasla/Resources/NAFNetDenoise.mlpackage/Data/com.apple.CoreML/model.mlmodel
+          test -f Wasla/Resources/NAFNetDenoise.mlpackage/Data/com.apple.CoreML/weights/weight.bin
+
       - name: Install XcodeGen and generate project
         run: |
           set -o pipefail
@@ -66,6 +76,7 @@ jobs:
           rm -rf Payload Wasla-unsigned.ipa
           mkdir Payload
           cp -R "$APP" Payload/
+          test -d Payload/Wasla.app/NAFNetDenoise.mlmodelc
           zip -qry Wasla-unsigned.ipa Payload
           ls -lh Wasla-unsigned.ipa
           shasum -a 256 Wasla-unsigned.ipa
