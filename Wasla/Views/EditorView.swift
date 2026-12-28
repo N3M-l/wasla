@@ -1420,6 +1420,7 @@ struct EditorView: View {
         case .noise:
             noiseModeRow
             suggestedNoiseRow
+            aiNoiseRow
             switch activeID {
             case "noise-color":
                 sliderRow("ضوضاء اللون", \.colorNoiseReduction, 0...100,
@@ -1596,6 +1597,40 @@ struct EditorView: View {
             .disabled(suggestion == nil)
             .accessibilityIdentifier("editor-noise-suggested")
             .accessibilityLabel("تطبيق النويز التلقائي المقترح")
+        }
+    }
+
+    /// نويز AI محلي بالكامل (NAFNet داخل التطبيق، بلا نت):
+    /// خيار واضح جنب التقليدي، يحل محله عند التفعيل ويأخذ
+    /// ثوانٍ للصورة فيُطبق عند إفلات المنزلق لا أثناء السحب،
+    /// وفشل النموذج يرجع للتقليدي تلقائيًا.
+    @ViewBuilder
+    private var aiNoiseRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(isOn: Binding(
+                get: { photo.edit.aiNoiseEnabled },
+                set: { value in
+                    performChange { photo.edit.aiNoiseEnabled = value }
+                })) {
+                Text("نويز AI (محلي)")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .tint(WaslaTheme.accent)
+            .frame(minHeight: 44)
+            .disabled(!AIDenoiseEngine.isAvailable)
+            .accessibilityIdentifier("editor-noise-ai")
+            .accessibilityLabel("إزالة النويز بالذكاء الاصطناعي على الجهاز")
+            if photo.edit.aiNoiseEnabled {
+                sliderRow("قوة نويز AI", \.aiNoiseStrength, 0...100,
+                          format: .plain, resetValue: 70)
+            }
+            Text(AIDenoiseEngine.isAvailable
+                 ? "نموذج داخل التطبيق يعمل على جهازك فقط دون نت، ويأخذ ثوانٍ للصورة. جرّبه بمعاينة 100% وقبل/بعد."
+                 : "نموذج AI غير متاح في هذه النسخة؛ التقليدي يعمل كما هو.")
+                .font(.caption2)
+                .foregroundStyle(WaslaTheme.textSecondary)
+                .lineLimit(3)
         }
     }
 

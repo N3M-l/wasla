@@ -243,6 +243,28 @@ enum RawEngine {
                        maxDimension: CGFloat? = nil,
                        centerCropSize: CGSize? = nil,
                        outputFormat: CIFormat = .RGBA8) throws -> Rendered {
+        // نويز AI محلي بعد فك RAW والوصفة: تُصفَّر قيم
+        // التقليدي ومرحلة RAW حتى لا تتضاعف المعالجة، وفشل
+        // النموذج يعيد الرسم كاملًا بالتقليدي كما كان.
+        if AIDenoiseEngine.isActive(edit), outputFormat == .RGBA8 {
+            let cleanEdit = AIDenoiseEngine
+                .editWithoutTraditionalNoise(edit)
+            let edited = try editedImage(
+                url: url, edit: cleanEdit,
+                maxDimension: maxDimension,
+                centerCropSize: centerCropSize)
+            let context = maxDimension == nil && centerCropSize == nil
+                ? ImageEditor.exportContext : ImageEditor.previewContext
+            if let cgImage = context.createCGImage(
+                edited.image, from: edited.image.extent,
+                format: .RGBA8, colorSpace: colorSpace.cgColorSpace),
+               let denoised = AIDenoiseEngine.denoise(
+                   cgImage, strength: edit.aiNoiseStrength) {
+                return Rendered(cgImage: denoised,
+                                nativeSize: edited.nativeSize,
+                                usedRawStageNoise: false)
+            }
+        }
         let edited = try editedImage(url: url, edit: edit,
                                      maxDimension: maxDimension,
                                      centerCropSize: centerCropSize)
@@ -271,6 +293,20 @@ enum RawEngine {
     static func renderTIFF16(url: URL, edit: EditSettings,
                              colorSpace: OutputColorSpace = .sRGB)
         throws -> RenderedTIFF16 {
+        // مع نويز AI: النموذج يعمل sRGB ‏8-bit، فيُرمَّز
+        // TIFF بعمق 16-bit موثّق من ناتجه؛ بدونه مسار RAW
+        // الأصلي 16-bit كامل. فشل النموذج يرجع للأصلي.
+        if AIDenoiseEngine.isActive(edit),
+           AIDenoiseEngine.isAvailable,
+           let rendered = try? render(url: url, edit: edit,
+                                      colorSpace: colorSpace),
+           let data = ImageEditor.encodeTIFF16(
+               CIImage(cgImage: rendered.cgImage),
+               colorSpace: colorSpace) {
+            return RenderedTIFF16(data: data,
+                                  nativeSize: rendered.nativeSize,
+                                  usedRawStageNoise: false)
+        }
         let edited = try editedImage(url: url, edit: edit,
                                      maxDimension: nil,
                                      centerCropSize: nil)

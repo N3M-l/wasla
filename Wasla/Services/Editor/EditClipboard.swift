@@ -63,6 +63,8 @@ enum EditClipboard {
             result.colorNoiseReduction = source.colorNoiseReduction
             result.noiseDetail = source.noiseDetail
             result.noiseMode = source.noiseMode
+            result.aiNoiseEnabled = source.aiNoiseEnabled
+            result.aiNoiseStrength = source.aiNoiseStrength
         }
         if groups.contains(.crop) {
             result.crop = source.crop

@@ -67,6 +67,19 @@ enum ImageEditor {
         // التصدير لا يمر من هنا أصلًا فيبقى كامل الجودة.
         var previewEdit = edit
         if forceFastNoise { previewEdit.noiseMode = .fast }
+        // نويز AI محلي: لا يُشغَّل أثناء سحب المنزلق (ثوانٍ
+        // للصورة)؛ عند الإفلات يحل محل التقليدي، وعند فشل
+        // النموذج ترجع المعاينة للتقليدي كما كان.
+        if AIDenoiseEngine.isActive(edit), !forceFastNoise {
+            let cleanEdit = AIDenoiseEngine
+                .editWithoutTraditionalNoise(previewEdit)
+            let clean = apply(cleanEdit, to: scaled)
+            if let cg = context.createCGImage(clean, from: clean.extent),
+               let denoised = AIDenoiseEngine.denoise(
+                   cg, strength: edit.aiNoiseStrength) {
+                return UIImage(cgImage: denoised)
+            }
+        }
         let edited = apply(previewEdit, to: scaled)
         guard let cg = context.createCGImage(edited, from: edited.extent)
         else { return nil }
@@ -83,8 +96,23 @@ enum ImageEditor {
     static func renderCGImage(data: Data, edit: EditSettings,
                               colorSpace: OutputColorSpace = .sRGB,
                               format: CIFormat = .RGBA8) -> CGImage? {
-        guard var image = CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
-        image = apply(edit, to: image)
+        guard let source = CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
+        // نويز AI على الصورة المرسومة sRGB كاملة الدقة،
+        // يحل محل التقليدي؛ فشله يعني رسمًا تقليديًا كاملًا
+        // لا تصديرًا مكسورًا ولا صورة بلا نويز بصمت.
+        if AIDenoiseEngine.isActive(edit), format == .RGBA8 {
+            let clean = apply(
+                AIDenoiseEngine.editWithoutTraditionalNoise(edit),
+                to: source)
+            if let cg = exportContext.createCGImage(
+                clean, from: clean.extent, format: .RGBA8,
+                colorSpace: colorSpace.cgColorSpace),
+               let denoised = AIDenoiseEngine.denoise(
+                   cg, strength: edit.aiNoiseStrength) {
+                return denoised
+            }
+        }
+        let image = apply(edit, to: source)
         return exportContext.createCGImage(
             image, from: image.extent,
             format: format,
@@ -96,10 +124,20 @@ enum ImageEditor {
     static func renderTIFF16Data(data: Data, edit: EditSettings,
                                  colorSpace: OutputColorSpace = .sRGB)
         -> Data? {
-        guard var image = CIImage(
+        guard let source = CIImage(
             data: data, options: [.applyOrientationProperty: true])
         else { return nil }
-        image = apply(edit, to: image)
+        // نويز AI يعمل في مجال sRGB ‏8-bit بطبيعة النموذج؛
+        // معه يُرمَّز TIFF بعمق 16-bit موثّق من ناتج AI،
+        // وبدونه يبقى مسار 16-bit الأصلي كاملًا. فشل النموذج
+        // يرجع للمسار الأصلي بالتقليدي.
+        if AIDenoiseEngine.isActive(edit), AIDenoiseEngine.isAvailable,
+           let cg = renderCGImage(data: data, edit: edit,
+                                  colorSpace: colorSpace) {
+            return encodeTIFF16(CIImage(cgImage: cg),
+                                colorSpace: colorSpace)
+        }
+        let image = apply(edit, to: source)
         return encodeTIFF16(image, colorSpace: colorSpace)
     }
 
@@ -281,6 +319,9 @@ enum ImageEditor {
         // والجودة الكاملة عند التصدير ومعاينة 100%.
         var thumbnailEdit = edit
         thumbnailEdit.noiseMode = .fast
+        // المصغرة لا تشغّل نموذج AI (ثوانٍ لكل صورة في الشبكة)؛
+        // التقليدي السريع يكفيها، وAI يظهر في المعاينة والتصدير
+        thumbnailEdit.aiNoiseEnabled = false
         let edited = apply(thumbnailEdit, to: scaled)
         guard let cg = context.createCGImage(edited, from: edited.extent) else { return nil }
         return UIImage(cgImage: cg).jpegData(compressionQuality: 0.8)

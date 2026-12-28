@@ -4,3 +4,6 @@ DerivedData/
 Payload/
 Wasla.xcodeproj/
 .DS_Store
+
+# نموذج AI الثنائي يُبنى في CI من الأوزان الرسمية (انظر codemagic.yaml)
+Wasla/Resources/NAFNetDenoise.mlpackage/

@@ -501,6 +501,15 @@ extension WaslaUITests {
                           "زر تطبيق النويز التلقائي يجب أن يظهر")
             XCTAssertTrue(applyNoise.isEnabled,
                           "زر النويز التلقائي مفعّل دائمًا")
+            // نويز AI المحلي خيار واضح جنب التقليدي ومفعّل
+            // (النموذج مدمج في التطبيق، بلا شبكة)
+            let aiNoise = app.descendants(matching: .any)[
+                "editor-noise-ai"].firstMatch
+            XCTAssertTrue(aiNoise.waitForExistence(timeout: 5),
+                          "مفتاح نويز AI يجب أن يظهر في قسم النويز")
+            XCTAssertTrue(aiNoise.isEnabled,
+                          "نويز AI مفعّل لأن النموذج مدمج")
+            attachScreenshot(of: app, name: "08g-editor-ai-noise")
         }
         back.tap()
         XCTAssertTrue(photo.waitForExistence(timeout: 10),

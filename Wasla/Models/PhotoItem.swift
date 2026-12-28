@@ -129,6 +129,11 @@ struct EditSettings: Equatable, Codable, Sendable {
     var colorNoiseReduction: Double = 0  // 0...100 — ضوضاء اللون
     var noiseDetail: Double = 50         // 0...100 — حفظ التفاصيل
     var noiseMode: NoiseMode = .quality
+    // نويز AI محلي (NAFNet Core ML داخل التطبيق، بلا شبكة):
+    // عند التفعيل يحل محل التقليدي في الرسم، وقيم التقليدي
+    // تبقى محفوظة للتراجع الفوري عند فشل النموذج.
+    var aiNoiseEnabled = false
+    var aiNoiseStrength: Double = 70     // 0...100 مزج مع الأصل
     // المرحلة 06 — المحرر الكامل
     var texture: Double = 0          // -100...+100
     var vignette: Double = 0         // -100...+100 (سالب تظليل حواف)
@@ -194,6 +199,9 @@ extension EditSettings {
         noiseMode = try container.decodeIfPresent(NoiseMode.self,
                                                   forKey: .noiseMode)
             ?? .quality
+        aiNoiseEnabled = try container.decodeIfPresent(
+            Bool.self, forKey: .aiNoiseEnabled) ?? false
+        aiNoiseStrength = try value(.aiNoiseStrength, default: 70)
         // حقول المرحلة 06: وصفات أقدم تأخذ الافتراضيات
         texture = try value(.texture, default: 0)
         vignette = try value(.vignette, default: 0)
@@ -231,6 +239,7 @@ extension EditSettings {
         case temperature, tint, vibrance, saturation, clarity, dehaze
         case sharpness, noiseReduction, straighten
         case colorNoiseReduction, noiseDetail, noiseMode
+        case aiNoiseEnabled, aiNoiseStrength
         case texture, vignette, hsl, grading, curvePoints, crop
         case lensCorrection, chromaticAberration
         case maskEnabled, maskInverted, maskExposure, maskShadows

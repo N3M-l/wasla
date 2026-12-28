@@ -19,6 +19,27 @@ workflows:
             sips -z $s $s "$ICONDIR/icon-1024.png" --out "$ICONDIR/icon-$s.png" >/dev/null
           done
           ls -lh "$ICONDIR"
+      - name: Build bundled AI denoise model (NAFNet Core ML, offline in app)
+        script: |
+          # النموذج الثنائي (57MB) لا يدخل المستودع عبر push-files
+          # النصي؛ يُبنى هنا من الأوزان الرسمية ببصمة موثقة ثم
+          # يُدمج في IPA، والتطبيق نفسه يعمل بلا شبكة نهائيًا.
+          # فشل الخطوة لا يكسر البناء: التطبيق يتراجع للتقليدي.
+          set -x
+          MODELDIR=Wasla/Resources/NAFNetDenoise.mlpackage
+          if [ -d "$MODELDIR" ]; then
+            echo "AI model already present"
+          else
+            curl -sL -o /tmp/NAFNet-SIDD-width32.pth \
+              "https://huggingface.co/nyanko7/nafnet-models/resolve/08e8c701eb662688cccda3bf3074e90e902bcd3b/NAFNet-SIDD-width32.pth" \
+            && echo "89c70e808d1783b6c07911306e106aaf0d4f7f3da8c61078b99ff7f8929a26f4  /tmp/NAFNet-SIDD-width32.pth" | shasum -a 256 -c - \
+            && python3 -m pip install --quiet torch coremltools \
+            && python3 Tools/convert_nafnet.py \
+                 /tmp/NAFNet-SIDD-width32.pth "$MODELDIR" \
+            && du -sh "$MODELDIR" \
+            || echo "WARNING: AI model build failed; app falls back to traditional denoise"
+          fi
+          ls -la Wasla/Resources/ || true
       - name: Install XcodeGen and generate project
         script: |
           set -o pipefail

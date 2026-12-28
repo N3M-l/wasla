@@ -603,7 +603,15 @@ struct MatchView: View {
                 }
                 .disabled(selection.isEmpty || isBusy)
                 .accessibilityLabel("تطبيق بريست على المحدد")
-                Button { applyNoiseToSelection() } label: {
+                Menu {
+                    Button("نويز تقليدي تلقائي") {
+                        applyNoiseToSelection()
+                    }
+                    Button("نويز AI محلي (ثوانٍ للصورة)") {
+                        applyNoiseToSelection(ai: true)
+                    }
+                    .disabled(!AIDenoiseEngine.isAvailable)
+                } label: {
                     selectionLabel("نويز", icon: "waveform.path.ecg")
                         .font(.subheadline)
                         .lineLimit(1)
@@ -612,7 +620,7 @@ struct MatchView: View {
                 }
                 .disabled(selection.isEmpty || isBusy)
                 .accessibilityIdentifier("match-noise-iso")
-                .accessibilityLabel("نويز تلقائي جماعي: كل صورة حسب ISO أو تحليلها")
+                .accessibilityLabel("نويز جماعي: تقليدي تلقائي أو AI محلي، كل صورة حسب ISO أو تحليلها")
                 Button { applyAutoToSelection() } label: {
                     selectionLabel(isCompact ? "تلقائي للكل"
                                              : "تعديل تلقائي للكل",
@@ -1523,14 +1531,17 @@ struct MatchView: View {
     /// نفسها (يُقرأ من EXIF إن غاب من السجل)، ومن لا ISO له
     /// يُقدَّر نويزه من تحليل صورته — لا تخطي ولا تعطيل.
     /// بقية تعديلات كل صورة محفوظة — تُمس قيم النويز فقط.
-    private func applyNoiseToSelection() {
+    /// مع ai=true تُفعَّل وصفة نويز AI المحلي لكل صورة بقوة
+    /// من اقتراحها، ويُنفَّذ النموذج فعليًا عند المعاينة
+    /// والتصدير (ثوانٍ للصورة) لا عند الضغط هنا.
+    private func applyNoiseToSelection(ai: Bool = false) {
         let generation = beginOperation()
         let targets = selectedRecords()
         operationTask = Task { @MainActor in
             var tally = OperationTally()
             for (index, record) in targets.enumerated() {
                 guard isCurrent(generation) else { return }
-                progressText = "نويز تلقائي: \(index + 1) من \(targets.count)"
+                progressText = ai ? "نويز AI: \(index + 1) من \(targets.count)" : "نويز تلقائي: \(index + 1) من \(targets.count)"
                 let id = record.id, path = record.relativePath
                 let format = record.format, knownISO = record.iso
                 let currentEdit = record.edit
@@ -1545,7 +1556,12 @@ struct MatchView: View {
                     }
                     guard let suggestion = NoiseEstimator.suggestion(
                         iso: iso, data: preview) else { return nil }
-                    let edit = NoiseCurve.applying(suggestion, to: currentEdit)
+                    var edit = NoiseCurve.applying(suggestion, to: currentEdit)
+                    if ai {
+                        edit.aiNoiseEnabled = true
+                        edit.aiNoiseStrength = AIDenoiseEngine
+                            .suggestedStrength(from: suggestion)
+                    }
                     let thumbnail = preview.flatMap {
                         ImageEditor.thumbnailData(data: $0, edit: edit)
                     }
@@ -1571,7 +1587,7 @@ struct MatchView: View {
                 }
                 _ = saveContext()
             }
-            statusMessage = tally.summary(action: "النويز التلقائي")
+            statusMessage = tally.summary(action: ai ? "نويز AI المحلي" : "النويز التلقائي")
             finishOperation(generation: generation)
         }
     }
