@@ -407,10 +407,23 @@ extension WaslaUITests {
                                      attempts: Int = 8) -> Bool {
         for attempt in 0..<attempts {
             if safelyHittable(app, element) { return true }
-            if element.exists && element.frame.width > 180 {
-                // لوحة جانبية: اسحب داخلها لأعلى/لأسفل بالتناوب
-                let from = CGVector(dx: 0.82, dy: attempt % 2 == 0 ? 0.65 : 0.35)
-                let to = CGVector(dx: 0.82, dy: attempt % 2 == 0 ? 0.35 : 0.65)
+            if app.frame.width > 700 {
+                // آيباد: الأقسام أكورديون عمودي في لوحة جانبية،
+                // لا شريط أفقي. السحب الأفقي لا يكشف قسمًا تحت
+                // الطية (فشل detail). اسحب عموديًا داخل اللوحة
+                // باتجاه موضع العنصر الفعلي: تحت المنتصف يُسحب
+                // لأعلى لكشفه، وفوقه لأسفل.
+                let screen = app.frame
+                let panelX = element.exists
+                    ? min(max(element.frame.midX / screen.width,
+                              0.55), 0.95)
+                    : 0.82
+                let revealBelow = !element.exists
+                    || element.frame.midY > screen.midY
+                let from = CGVector(dx: panelX,
+                                    dy: revealBelow ? 0.65 : 0.35)
+                let to = CGVector(dx: panelX,
+                                  dy: revealBelow ? 0.35 : 0.65)
                 app.coordinate(withNormalizedOffset: from)
                     .press(forDuration: 0.05,
                            thenDragTo: app.coordinate(
