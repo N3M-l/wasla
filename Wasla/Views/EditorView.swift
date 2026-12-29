@@ -3328,9 +3328,12 @@ struct EditorSlider: View {
             .highPriorityGesture(dragGesture(width: width))
         }
         .frame(height: 44)
-        .accessibilityIdentifier("editor-slider")
         .environment(\.layoutDirection, .leftToRight)
+        // المعرّف بعد دمج العنصر: قبله يلتصق بالحاوية ويضيع
+        // من شجرة إمكانية الوصول فلا يجده الاختبار ولا قارئ
+        // الشاشة كمنزلق واحد.
         .accessibilityElement(children: .ignore)
+        .accessibilityIdentifier("editor-slider")
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(accessibilityValue)
         .accessibilityAdjustableAction { direction in

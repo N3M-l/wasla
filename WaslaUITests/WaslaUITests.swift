@@ -484,7 +484,12 @@ extension WaslaUITests {
         let lightTab = app.buttons["editor-section-light"].firstMatch
         XCTAssertTrue(scrollUntilHittable(app, lightTab),
                       "قسم الإضاءة يجب أن يُفتح")
-        lightTab.tap()
+        // آيباد: القسم أكورديون مفتوح ابتداءً، وضغطه يطويه
+        // فيختفي المنزلق. يُضغط فقط إن كان مطويًا فعلًا
+        // (قيمته «مطوي»)؛ آيفون تبويب بلا قيمة فيُضغط دائمًا.
+        if (lightTab.value as? String) != "مفتوح" {
+            lightTab.tap()
+        }
         let slider = app.descendants(matching: .any)["editor-slider"]
             .firstMatch
         XCTAssertTrue(slider.waitForExistence(timeout: 5),
