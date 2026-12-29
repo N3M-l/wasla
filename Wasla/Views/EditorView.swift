@@ -3302,104 +3302,31 @@ struct EditorSlider: View {
     var accessibilityValue: String
     var onEditingChanged: (Bool) -> Void
 
-    @State private var isDragging = false
-
-    private var fraction: Double {
-        let span = range.upperBound - range.lowerBound
-        guard span > 0 else { return 0 }
-        return min(max((value - range.lowerBound) / span, 0), 1)
-    }
-
+    // منزلق نظامي: المخصص بإيماءة سحب خسر لمسه أمام تمرير
+    // اللوحة على الجهاز والمحاكي معًا (القيمة لا تتغير بالسحب)،
+    // والنظامي مضمون اللمس داخل ScrollView ويحدّث القيمة حيًا.
+    // التدرج اللوني يبقى خلف المسار للحرارة/الصبغة.
     var body: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            ZStack(alignment: .leading) {
-                track(width: width)
-                if range.lowerBound < 0, range.upperBound > 0 {
-                    centerTick(width: width)
-                }
-                thumb(width: width)
+        ZStack {
+            if let gradient {
+                Capsule()
+                    .fill(LinearGradient(colors: gradient,
+                                         startPoint: .leading,
+                                         endPoint: .trailing))
+                    .frame(height: 3)
+                    .padding(.horizontal, 2)
+                    .allowsHitTesting(false)
             }
-            .frame(height: 44)
-            .contentShape(Rectangle())
-            // أولوية قصوى: اللوحة داخل ScrollView، وسحبه كان
-            // يسرق لمس المنزلق فلا يتحرك على الجهاز الحقيقي
-            // رغم نجاح ضغطات الأقسام في المحاكي.
-            .highPriorityGesture(dragGesture(width: width))
+            Slider(value: $value, in: range) { editing in
+                onEditingChanged(editing)
+            }
+            .tint(gradient == nil ? .white : .clear)
         }
         .frame(height: 44)
         .environment(\.layoutDirection, .leftToRight)
-        // المعرّف بعد دمج العنصر: قبله يلتصق بالحاوية ويضيع
-        // من شجرة إمكانية الوصول فلا يجده الاختبار ولا قارئ
-        // الشاشة كمنزلق واحد.
-        .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("editor-slider")
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(accessibilityValue)
-        .accessibilityAdjustableAction { direction in
-            let step = (range.upperBound - range.lowerBound) / 100
-            onEditingChanged(true)
-            switch direction {
-            case .increment:
-                value = min(range.upperBound, value + step)
-            case .decrement:
-                value = max(range.lowerBound, value - step)
-            @unknown default:
-                break
-            }
-            onEditingChanged(false)
-        }
-    }
-
-    @ViewBuilder
-    private func track(width: CGFloat) -> some View {
-        if let gradient {
-            Capsule()
-                .fill(LinearGradient(colors: gradient,
-                                     startPoint: .leading,
-                                     endPoint: .trailing))
-                .frame(width: width, height: 3)
-        } else {
-            Capsule()
-                .fill(Color.white.opacity(0.35))
-                .frame(width: width, height: 3)
-        }
-    }
-
-    private func centerTick(width: CGFloat) -> some View {
-        let zeroFraction = (0 - range.lowerBound)
-            / (range.upperBound - range.lowerBound)
-        return Rectangle()
-            .fill(Color.white.opacity(0.55))
-            .frame(width: 1, height: 9)
-            .offset(x: CGFloat(zeroFraction) * width - 0.5)
-    }
-
-    private func thumb(width: CGFloat) -> some View {
-        Circle()
-            .fill(.white)
-            .frame(width: 18, height: 18)
-            .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
-            .offset(x: CGFloat(fraction) * max(width - 18, 0))
-    }
-
-    private func dragGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { gesture in
-                if !isDragging {
-                    isDragging = true
-                    onEditingChanged(true)
-                }
-                let usable = max(width - 18, 1)
-                let position = min(max(gesture.location.x - 9, 0), usable)
-                let newFraction = Double(position / usable)
-                value = range.lowerBound
-                    + newFraction * (range.upperBound - range.lowerBound)
-            }
-            .onEnded { _ in
-                isDragging = false
-                onEditingChanged(false)
-            }
     }
 }
 
