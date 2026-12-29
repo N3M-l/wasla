@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// عنصر شريط مصغرات المحرر: صورة من جلسة المباراة الحالية.
@@ -1570,6 +1571,7 @@ struct EditorView: View {
                     .foregroundStyle(WaslaTheme.textSecondary)
                     .lineLimit(1)
                     .environment(\.layoutDirection, .leftToRight)
+                    .accessibilityIdentifier("editor-slider-value")
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
@@ -1579,7 +1581,15 @@ struct EditorView: View {
             EditorSlider(
                 value: Binding(
                     get: { photo.edit[keyPath: keyPath] },
-                    set: { photo.edit[keyPath: keyPath] = $0 }),
+                    set: { newValue in
+                        // تعيين كامل لحالة الصورة: التعديل
+                        // المتسلسل عبر Binding مخصص يلتقط نسخة
+                        // من جسم المحرر، والتعيين الصريح يضمن
+                        // كتابة @State وإعادة الرسم بالقيمة.
+                        var updated = photo
+                        updated.edit[keyPath: keyPath] = newValue
+                        photo = updated
+                    }),
                 range: range,
                 gradient: gradient,
                 accessibilityLabel: title,
@@ -3436,66 +3446,105 @@ struct EditorSlider: View {
     var accessibilityValue: String
     var onEditingChanged: (Bool) -> Void
 
-    // منزلق نظامي + إيماءة سحب متزامنة: تتبّع UISlider داخل
-    // ScrollView اللوحة يُلغى عند بدء السحب (على الجهاز وفي
-    // المحاكي: سحب فعلي على المقبض والقيمة ثابتة +0.00)،
-    // فالإيماءة المتزامنة تضع القيمة من موضع الإصبع على
-    // المسار مباشرة ولا يسرقها تمرير اللوحة. السحب العمودي
-    // غالبًا يُترك لتمرير اللوحة دون تغيير القيمة.
-    // التدرج اللوني يبقى خلف المسار للحرارة/الصبغة.
-    @State private var dragEditing = false
-
+    // UISlider مباشرة عبر UIViewRepresentable: أربع محاولات
+    // بإيماءات SwiftUI (مخصص، أولوية قصوى، Slider نظامي،
+    // متزامن) وبعد إلغاء تمرير اللوحة بقيت القيمة +0.00
+    // بسحب فعلي على الجهاز والمحاكي، فلا تحكيم إيماءات
+    // SwiftUI حول المنزلق بعد اليوم — تتبّع لمس UIKit
+    // نفسه يحرّك المقبض ويبلّغ كل قيمة. التدرج اللوني
+    // يبقى خلف المسار للحرارة/الصبغة.
     var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                if let gradient {
-                    Capsule()
-                        .fill(LinearGradient(colors: gradient,
-                                             startPoint: .leading,
-                                             endPoint: .trailing))
-                        .frame(height: 3)
-                        .padding(.horizontal, 2)
-                        .allowsHitTesting(false)
-                }
-                Slider(value: $value, in: range) { editing in
-                    onEditingChanged(editing)
-                }
-                .tint(gradient == nil ? .white : .clear)
+        ZStack {
+            if let gradient {
+                Capsule()
+                    .fill(LinearGradient(colors: gradient,
+                                         startPoint: .leading,
+                                         endPoint: .trailing))
+                    .frame(height: 3)
+                    .padding(.horizontal, 2)
+                    .allowsHitTesting(false)
             }
-            .frame(height: 44)
-            .contentShape(Rectangle())
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 4)
-                    .onChanged { drag in
-                        guard abs(drag.translation.width)
-                                > abs(drag.translation.height)
-                        else { return }
-                        if !dragEditing {
-                            dragEditing = true
-                            onEditingChanged(true)
-                        }
-                        // هامش المقبض كما مسار UISlider تقريبًا
-                        let inset: CGFloat = 14
-                        let usable = max(1, geometry.size.width
-                                         - inset * 2)
-                        let fraction = min(1, max(0,
-                            (drag.location.x - inset) / usable))
-                        value = range.lowerBound
-                            + Double(fraction)
-                            * (range.upperBound - range.lowerBound)
-                    }
-                    .onEnded { _ in
-                        if dragEditing {
-                            dragEditing = false
-                            onEditingChanged(false)
-                        }
-                    })
+            NativeEditorSlider(
+                value: $value,
+                range: range,
+                clearTrack: gradient != nil,
+                accessibilityLabel: accessibilityLabel,
+                accessibilityValue: accessibilityValue,
+                onEditingChanged: onEditingChanged)
         }
         .frame(height: 44)
         .environment(\.layoutDirection, .leftToRight)
-        .accessibilityIdentifier("editor-slider")
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(accessibilityValue)
+    }
+}
+
+/// مغلّف UISlider: قيمة ومدى واتجاه يسار→يمين قسرًا،
+/// وبداية/نهاية تحرير من أحداث اللمس نفسها للتراجع.
+private struct NativeEditorSlider: UIViewRepresentable {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let clearTrack: Bool
+    let accessibilityLabel: String
+    let accessibilityValue: String
+    let onEditingChanged: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> UISlider {
+        let slider = UISlider()
+        slider.semanticContentAttribute = .forceLeftToRight
+        slider.minimumTrackTintColor = clearTrack
+            ? .clear : .white
+        slider.maximumTrackTintColor = clearTrack
+            ? .clear : UIColor.white.withAlphaComponent(0.35)
+        slider.thumbTintColor = .white
+        slider.accessibilityIdentifier = "editor-slider"
+        slider.addTarget(context.coordinator,
+                         action: #selector(Coordinator.valueChanged(_:)),
+                         for: .valueChanged)
+        slider.addTarget(context.coordinator,
+                         action: #selector(Coordinator.editingBegan(_:)),
+                         for: .touchDown)
+        slider.addTarget(context.coordinator,
+                         action: #selector(Coordinator.editingEnded(_:)),
+                         for: [.touchUpInside, .touchUpOutside,
+                               .touchCancel])
+        return slider
+    }
+
+    func updateUIView(_ slider: UISlider, context: Context) {
+        context.coordinator.parent = self
+        slider.minimumValue = Float(range.lowerBound)
+        slider.maximumValue = Float(range.upperBound)
+        // أثناء التتبّع لا ندهس موضع المقبض بقيمة الواجهة:
+        // المقبض مصدر الحقيقة حتى الإفلات.
+        if !slider.isTracking {
+            slider.value = Float(value)
+        }
+        slider.accessibilityLabel = accessibilityLabel
+        slider.accessibilityValue = accessibilityValue
+    }
+
+    final class Coordinator: NSObject {
+        var parent: NativeEditorSlider
+
+        init(parent: NativeEditorSlider) {
+            self.parent = parent
+        }
+
+        @objc func valueChanged(_ slider: UISlider) {
+            parent.value = Double(slider.value)
+        }
+
+        @objc func editingBegan(_ slider: UISlider) {
+            parent.onEditingChanged(true)
+        }
+
+        @objc func editingEnded(_ slider: UISlider) {
+            parent.value = Double(slider.value)
+            parent.onEditingChanged(false)
+        }
     }
 }
 

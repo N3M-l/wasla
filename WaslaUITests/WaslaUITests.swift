@@ -512,9 +512,18 @@ extension WaslaUITests {
             object: slider)
         _ = XCTWaiter.wait(for: [changed], timeout: 5)
         let valueAfter = slider.value as? String ?? ""
+        // تشخيص عند الفشل: إطار المنزلق فعليًا ونص القيمة
+        // الظاهر فوقه، لتمييز لمس لا يصل من قيمة لا تُكتب.
+        let valueLabel = app.descendants(matching: .any)[
+            "editor-slider-value"].firstMatch
         XCTAssertNotEqual(valueBefore, valueAfter,
                           "سحب المنزلق يجب أن يغيّر قيمته "
-                          + "(قبل: \(valueBefore)، بعد: \(valueAfter))")
+                          + "(قبل: \(valueBefore)، بعد: \(valueAfter)، "
+                          + "إطار المنزلق: \(slider.frame)، "
+                          + "نص القيمة: \(valueLabel.label))")
+        XCTAssertNotEqual(valueLabel.label, valueBefore,
+                          "نص قيمة المنزلق الظاهر يجب أن يتغير "
+                          + "مع السحب (النص: \(valueLabel.label))")
         attachScreenshot(of: app, name: "08b2-editor-slider-dragged")
         // قسم آخر يُضغط ويغيّر المنزلق المعروض (الحرارة)
         let colorTab = app.buttons["editor-section-color"].firstMatch
