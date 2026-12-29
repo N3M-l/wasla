@@ -112,6 +112,15 @@ struct EditorView: View {
     @State private var renameMaskText = ""
     @State private var showClearHistory = false
     @State private var historyLoadGeneration = 0
+    /// ترقيم صفحات اللوحات الطويلة بدل تمريرها: تمرير اللوحة
+    /// كان يسرق سحب المنزلقات (قيمة ثابتة +0.00 على الجهاز
+    /// والمحاكي)، فلا ScrollView حول لوحة المحرر بعد اليوم.
+    @State private var presetPage = 0
+    @State private var userPresetPage = 0
+    @State private var presetPanelTab = 0
+    @State private var maskPage = 0
+    @State private var maskPanelTab = 0
+    @State private var maskControlTab = 0
     @State private var pendingAuto: SmartAnalysis?
     @State private var showAutoReview = false
 
@@ -312,7 +321,7 @@ struct EditorView: View {
                 WaslaHairline()
             }
             compactPanel
-                .frame(height: tool == .edit ? 204 : 252)
+                .frame(height: compactPanelHeight)
             WaslaHairline()
             filmstripBar(thumbSize: 52)
             WaslaHairline()
@@ -1097,41 +1106,149 @@ struct EditorView: View {
 
     // MARK: - لوحتا الأدوات
 
-    /// لوحة آيفون تحت التبويبات: محتوى القسم أو الأداة الحالية.
-    private var compactPanel: some View {
-        ScrollView {
-            panelContent
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    /// ارتفاع لوحة آيفون يتوسع حسب المحتوى الحالي بدل
+    /// تمريرها: لا ScrollView حول المنزلقات أبدًا، لأن
+    /// تمرير اللوحة كان يلغي تتبّع المنزلق فلا تتغير قيمته.
+    private var compactPanelHeight: CGFloat {
+        switch tool {
+        case .edit:
+            switch section {
+            case .noise:
+                return photo.edit.aiNoiseEnabled ? 500 : 430
+            case .color:
+                return (selectedControlID == "hsl"
+                        || selectedControlID == "grading") ? 380 : 180
+            case .curve:
+                return 310
+            case .detail:
+                return 240
+            case .optics:
+                return 230
+            case .light, .effects:
+                return 180
+            }
+        case .crop:
+            return 300
+        case .masks:
+            return maskPanelTab == 1 ? 500 : 430
+        case .filters:
+            return 430
+        case .rating:
+            return 240
         }
-        .background(WaslaTheme.panel)
     }
 
-    /// لوحة آيباد اليمين: هيستوغرام RGB أعلى، ثم أقسام قابلة
-    /// للطي أو محتوى الأداة الحالية.
+    /// لوحة آيفون تحت التبويبات: محتوى القسم أو الأداة
+    /// الحالية في لوحة ثابتة لا تُمرَّر.
+    private var compactPanel: some View {
+        panelContent
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity,
+                   alignment: .topLeading)
+            .background(WaslaTheme.panel)
+            .clipped()
+    }
+
+    /// لوحة آيباد اليمين: هيستوغرام RGB أعلى، ثم تبويبات
+    /// أقسام ومحتوى القسم الحالي في لوحة ثابتة لا تُمرَّر
+    /// (الأكورديون داخل ScrollView كان يسرق سحب المنزلق).
     private var sidePanel: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if !histogram.isEmpty {
-                    histogramBox
-                        .padding(.horizontal, 14)
-                        .padding(.top, 12)
-                        .padding(.bottom, 6)
-                }
-                if tool == .edit {
-                    ForEach(Section.allCases) { item in
-                        sectionAccordion(item)
-                    }
-                } else {
-                    panelContent
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            if !histogram.isEmpty {
+                histogramBox
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
+                    .padding(.bottom, 6)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if tool == .edit {
+                sectionTabs
+                WaslaHairline()
+            }
+            panelContent
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity,
+                       alignment: .topLeading)
         }
         .background(WaslaTheme.panel)
+        .clipped()
+    }
+
+    /// مبدّل تبويبات صغير للوحات الطويلة (أقنعة/فلاتر)
+    /// بدل تمريرها، كل تبويب محتواه ثابت الارتفاع.
+    private func panelTabBar(_ titles: [String],
+                             selection: Binding<Int>) -> some View {
+        HStack(spacing: 8) {
+            ForEach(Array(titles.enumerated()), id: \.offset) { pair in
+                let isSelected = selection.wrappedValue == pair.offset
+                Button {
+                    selection.wrappedValue = pair.offset
+                } label: {
+                    Text(pair.element)
+                        .font(.subheadline.weight(
+                            isSelected ? .semibold : .regular))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(isSelected
+                                    ? WaslaTheme.accentSoft
+                                    : WaslaTheme.background,
+                                    in: RoundedRectangle(
+                                        cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(isSelected
+                                          ? WaslaTheme.accent
+                                          : WaslaTheme.hairline,
+                                          lineWidth: 1))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(isSelected ? WaslaTheme.accent
+                                            : WaslaTheme.textPrimary)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+    }
+
+    /// أزرار صفحة سابقة/تالية لقائمة طويلة بدل تمريرها.
+    @ViewBuilder
+    private func pagerRow(page: Binding<Int>, pageCount: Int,
+                          label: String) -> some View {
+        if pageCount > 1 {
+            HStack(spacing: 8) {
+                Button {
+                    page.wrappedValue = max(0, page.wrappedValue - 1)
+                } label: {
+                    Label("السابق", systemImage: "chevron.right")
+                        .font(.subheadline)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(WaslaTheme.accent)
+                .disabled(page.wrappedValue == 0)
+                .opacity(page.wrappedValue == 0 ? 0.35 : 1)
+                Spacer(minLength: 4)
+                Text("\(label) \(page.wrappedValue + 1) من \(pageCount)")
+                    .font(.caption)
+                    .foregroundStyle(WaslaTheme.textSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button {
+                    page.wrappedValue = min(pageCount - 1,
+                                            page.wrappedValue + 1)
+                } label: {
+                    Label("التالي", systemImage: "chevron.left")
+                        .font(.subheadline)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(WaslaTheme.accent)
+                .disabled(page.wrappedValue >= pageCount - 1)
+                .opacity(page.wrappedValue >= pageCount - 1 ? 0.35 : 1)
+            }
+        }
     }
 
     @ViewBuilder
@@ -1223,48 +1340,6 @@ struct EditorView: View {
         case .detail: return "sharpness"
         case .noise: return "noise-luminance"
         case .optics: return "optics"
-        }
-    }
-
-    /// قسم قابل للطي في لوحة الآيباد: أيقونة واسم وسهم،
-    /// والمفتوح يعرض منزلقاته.
-    private func sectionAccordion(_ item: Section) -> some View {
-        let isOpen = expandedSection == item
-        return VStack(spacing: 0) {
-            Button {
-                section = item
-                expandedSection = isOpen ? nil : item
-                selectedControlID = Self.defaultControlID(for: item)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: item.icon)
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(WaslaTheme.textSecondary)
-                    Text(item.rawValue)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Image(systemName: isOpen ? "chevron.up"
-                                             : "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(WaslaTheme.textSecondary)
-                }
-                .frame(minHeight: 50)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(WaslaTheme.textPrimary)
-            .padding(.horizontal, 14)
-            .accessibilityIdentifier("editor-section-\(item.key)")
-            .accessibilityLabel(item.rawValue)
-            .accessibilityValue(isOpen ? "مفتوح" : "مطوي")
-            if isOpen {
-                sectionSliders(item)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
-            }
-            WaslaHairline()
-                .padding(.horizontal, 14)
         }
     }
 
@@ -1717,14 +1792,27 @@ struct EditorView: View {
 
     private var presetPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104),
-                                         spacing: 8)],
-                      spacing: 8) {
-                ForEach(PresetLibrary.all) { preset in
-                    presetButton(preset)
+            panelTabBar(["فلاتر جاهزة", "بريستاتي"],
+                        selection: $presetPanelTab)
+            if presetPanelTab == 0 {
+                let pageSize = 9
+                let pageCount = max(1, (PresetLibrary.all.count
+                                        + pageSize - 1) / pageSize)
+                let page = min(presetPage, pageCount - 1)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 104),
+                                             spacing: 8)],
+                          spacing: 8) {
+                    ForEach(Array(PresetLibrary.all
+                        .dropFirst(page * pageSize)
+                        .prefix(pageSize))) { preset in
+                        presetButton(preset)
+                    }
                 }
+                pagerRow(page: $presetPage, pageCount: pageCount,
+                         label: "صفحة الفلاتر")
+            } else {
+                userPresetSection
             }
-            userPresetSection
             Button(role: .destructive) {
                 performChange {
                     photo.edit = EditSettings()
@@ -1996,9 +2084,18 @@ struct EditorView: View {
                     .foregroundStyle(WaslaTheme.textSecondary)
                     .lineLimit(2)
             } else {
-                ForEach(userPresets) { preset in
+                let pageSize = 4
+                let pageCount = max(1, (userPresets.count
+                                        + pageSize - 1) / pageSize)
+                let page = min(userPresetPage, pageCount - 1)
+                ForEach(Array(userPresets
+                    .dropFirst(page * pageSize)
+                    .prefix(pageSize))) { preset in
                     userPresetRow(preset)
                 }
+                pagerRow(page: $userPresetPage,
+                         pageCount: pageCount,
+                         label: "صفحة بريستاتي")
             }
         }
         .onAppear { userPresets = PresetStore.load() }
@@ -2493,39 +2590,69 @@ struct EditorView: View {
                     ProgressView().controlSize(.small)
                 }
             }
-            addMaskRow
-            if photo.edit.masks.isEmpty {
-                Text("لا أقنعة بعد — أضف قناعًا وعدّل داخل منطقته فقط دون بقية الصورة.")
+            panelTabBar(["الأقنعة", "التحكم", "قص وسجل"],
+                        selection: $maskPanelTab)
+            switch maskPanelTab {
+            case 1:
+                if let mask = selectedMask {
+                    selectedMaskControls(mask)
+                } else {
+                    Text("لا قناع مختار بعد — أضف قناعًا من تبويب الأقنعة واختره.")
+                        .font(.caption)
+                        .foregroundStyle(WaslaTheme.textSecondary)
+                }
+            case 2:
+                if legacyMaskActive {
+                    legacyMaskSection
+                    WaslaHairline()
+                }
+                Text("قص ذكي حول اللاعب")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    smartCropButton(title: "3:2", aspect: 3.0 / 2.0)
+                    smartCropButton(title: "4:5", aspect: 4.0 / 5.0)
+                    smartCropButton(title: "1:1", aspect: 1)
+                    smartCropButton(title: "16:9", aspect: 16.0 / 9.0)
+                }
+                Text("يعتمد على مواضع الأشخاص والبروز؛ موضع الكرة يحتاج نموذجًا مدربًا غير موجود بعد.")
                     .font(.caption)
                     .foregroundStyle(WaslaTheme.textSecondary)
-            } else {
-                ForEach(photo.edit.masks) { mask in
-                    maskRow(mask)
+                WaslaHairline()
+                historySection
+            default:
+                addMaskRow
+                if photo.edit.masks.isEmpty {
+                    Text("لا أقنعة بعد — أضف قناعًا وعدّل داخل منطقته فقط دون بقية الصورة.")
+                        .font(.caption)
+                        .foregroundStyle(WaslaTheme.textSecondary)
+                } else {
+                    let pageSize = 4
+                    let pageCount = max(1, (photo.edit.masks.count
+                                            + pageSize - 1) / pageSize)
+                    let page = min(maskPage, pageCount - 1)
+                    ForEach(Array(photo.edit.masks
+                        .dropFirst(page * pageSize)
+                        .prefix(pageSize))) { mask in
+                        maskRow(mask)
+                    }
+                    pagerRow(page: $maskPage, pageCount: pageCount,
+                             label: "صفحة الأقنعة")
+                    if selectedMask != nil {
+                        Button {
+                            maskPanelTab = 1
+                        } label: {
+                            Label("تحكم بالقناع المختار",
+                                  systemImage: "slider.horizontal.3")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(WaslaTheme.accent)
+                    }
                 }
             }
-            if let mask = selectedMask {
-                WaslaHairline()
-                selectedMaskControls(mask)
-            }
-            if legacyMaskActive {
-                WaslaHairline()
-                legacyMaskSection
-            }
-            WaslaHairline()
-            Text("قص ذكي حول اللاعب")
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-            HStack(spacing: 8) {
-                smartCropButton(title: "3:2", aspect: 3.0 / 2.0)
-                smartCropButton(title: "4:5", aspect: 4.0 / 5.0)
-                smartCropButton(title: "1:1", aspect: 1)
-                smartCropButton(title: "16:9", aspect: 16.0 / 9.0)
-            }
-            Text("يعتمد على مواضع الأشخاص والبروز؛ موضع الكرة يحتاج نموذجًا مدربًا غير موجود بعد.")
-                .font(.caption)
-                .foregroundStyle(WaslaTheme.textSecondary)
-            WaslaHairline()
-            historySection
         }
         .onAppear {
             detectMaskPerson()
@@ -2767,6 +2894,9 @@ struct EditorView: View {
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("editor-mask-invert")
             }
+            panelTabBar(["الشكل", "التعديلات"],
+                        selection: $maskControlTab)
+            if maskControlTab == 0 {
             switch mask.kind {
             case .brush:
                 brushControls(mask)
@@ -2818,7 +2948,7 @@ struct EditorView: View {
                         .foregroundStyle(WaslaTheme.textSecondary)
                 }
             }
-            WaslaHairline()
+            } else {
             Text("تعديلات القناع")
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
@@ -2837,6 +2967,7 @@ struct EditorView: View {
             maskSliderRow("تقليل النويز", mask: mask,
                           \.adjustments.noiseReduction, 0...100,
                           format: Self.plainText)
+            }
         }
     }
 
