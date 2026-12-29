@@ -1517,6 +1517,9 @@ struct EditorView: View {
 
     /// بداية السحب تحفظ لقطة، ونهايته تدفعها في مكدس التراجع.
     private func sliderEditingChanged(_ editing: Bool) {
+        // المنزلق النظامي وإيماءة السحب المتزامنة قد يبلّغان
+        // معًا: بداية واحدة ونهاية واحدة فقط للقطة التراجع.
+        if editing == isSliderDragging { return }
         if editing {
             isSliderDragging = true
             dragStart = currentSnapshot
@@ -3302,25 +3305,60 @@ struct EditorSlider: View {
     var accessibilityValue: String
     var onEditingChanged: (Bool) -> Void
 
-    // منزلق نظامي: المخصص بإيماءة سحب خسر لمسه أمام تمرير
-    // اللوحة على الجهاز والمحاكي معًا (القيمة لا تتغير بالسحب)،
-    // والنظامي مضمون اللمس داخل ScrollView ويحدّث القيمة حيًا.
+    // منزلق نظامي + إيماءة سحب متزامنة: تتبّع UISlider داخل
+    // ScrollView اللوحة يُلغى عند بدء السحب (على الجهاز وفي
+    // المحاكي: سحب فعلي على المقبض والقيمة ثابتة +0.00)،
+    // فالإيماءة المتزامنة تضع القيمة من موضع الإصبع على
+    // المسار مباشرة ولا يسرقها تمرير اللوحة. السحب العمودي
+    // غالبًا يُترك لتمرير اللوحة دون تغيير القيمة.
     // التدرج اللوني يبقى خلف المسار للحرارة/الصبغة.
+    @State private var dragEditing = false
+
     var body: some View {
-        ZStack {
-            if let gradient {
-                Capsule()
-                    .fill(LinearGradient(colors: gradient,
-                                         startPoint: .leading,
-                                         endPoint: .trailing))
-                    .frame(height: 3)
-                    .padding(.horizontal, 2)
-                    .allowsHitTesting(false)
+        GeometryReader { geometry in
+            ZStack {
+                if let gradient {
+                    Capsule()
+                        .fill(LinearGradient(colors: gradient,
+                                             startPoint: .leading,
+                                             endPoint: .trailing))
+                        .frame(height: 3)
+                        .padding(.horizontal, 2)
+                        .allowsHitTesting(false)
+                }
+                Slider(value: $value, in: range) { editing in
+                    onEditingChanged(editing)
+                }
+                .tint(gradient == nil ? .white : .clear)
             }
-            Slider(value: $value, in: range) { editing in
-                onEditingChanged(editing)
-            }
-            .tint(gradient == nil ? .white : .clear)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 4)
+                    .onChanged { drag in
+                        guard abs(drag.translation.width)
+                                > abs(drag.translation.height)
+                        else { return }
+                        if !dragEditing {
+                            dragEditing = true
+                            onEditingChanged(true)
+                        }
+                        // هامش المقبض كما مسار UISlider تقريبًا
+                        let inset: CGFloat = 14
+                        let usable = max(1, geometry.size.width
+                                         - inset * 2)
+                        let fraction = min(1, max(0,
+                            (drag.location.x - inset) / usable))
+                        value = range.lowerBound
+                            + Double(fraction)
+                            * (range.upperBound - range.lowerBound)
+                    }
+                    .onEnded { _ in
+                        if dragEditing {
+                            dragEditing = false
+                            onEditingChanged(false)
+                        }
+                    })
         }
         .frame(height: 44)
         .environment(\.layoutDirection, .leftToRight)

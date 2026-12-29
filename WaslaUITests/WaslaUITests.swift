@@ -495,17 +495,22 @@ extension WaslaUITests {
         XCTAssertTrue(slider.waitForExistence(timeout: 5),
                       "منزلق التعريض يجب أن يظهر")
         let valueBefore = slider.value as? String ?? ""
-        let sliderFrame = slider.frame
-        let dragStart = app.coordinate(withNormalizedOffset: CGVector(
-            dx: (sliderFrame.midX) / app.frame.width,
-            dy: sliderFrame.midY / app.frame.height))
-        let dragEnd = app.coordinate(withNormalizedOffset: CGVector(
-            dx: min(0.95, (sliderFrame.midX
-                            + sliderFrame.width * 0.35)
-                     / app.frame.width),
-            dy: sliderFrame.midY / app.frame.height))
-        dragStart.press(forDuration: 0.2, thenDragTo: dragEnd)
-        Thread.sleep(forTimeInterval: 0.8)
+        // سحب بإصبع من المقبض (منتصف المسار عند قيمة صفر)
+        // إلى قرب الطرف، بإحداثيات العنصر نفسه وبسرعة بطيئة
+        // كما إصبع المصور، لا قفزة سريعة يبتلعها التمرير.
+        let dragStart = slider.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let dragEnd = slider.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+        dragStart.press(forDuration: 0.1, thenDragTo: dragEnd,
+                        withVelocity: .slow,
+                        thenHoldForDuration: 0.3)
+        // قيمة إمكانية الوصول تتحدث بعد إعادة الرسم: انتظار
+        // تغيّرها فعليًا بدل قراءة لحظية قد تسبق التحديث.
+        let changed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value != %@", valueBefore),
+            object: slider)
+        _ = XCTWaiter.wait(for: [changed], timeout: 5)
         let valueAfter = slider.value as? String ?? ""
         XCTAssertNotEqual(valueBefore, valueAfter,
                           "سحب المنزلق يجب أن يغيّر قيمته "
