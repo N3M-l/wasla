@@ -158,4 +158,18 @@ final class EditorNotes58Tests: XCTestCase {
                       || abs(before.b - after.b) > 0.01,
                       "تصحيح العدسة بلا أثر على البكسلات")
     }
+
+    /// مساواة PhotoItem يجب أن ترى تغيير التعديل: مقارنة id
+    /// وحده تجعل السلايدر يغيّر القيمة دون أن تراه الواجهة.
+    func testPhotoItemEqualitySeesEditChange() {
+        let base = PhotoItem(fileName: "A.CR2", format: "CR2",
+                             fileSize: 1)
+        var edited = base
+        edited.edit.exposure = 1.5
+        XCTAssertNotEqual(base, edited)
+        var starred = base
+        starred.isStarred = true
+        XCTAssertNotEqual(base, starred)
+        XCTAssertEqual(base, base)
+    }
 }

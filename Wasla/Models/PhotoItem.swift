@@ -278,5 +278,21 @@ struct PhotoItem: Identifiable, Equatable, Sendable {
         case needsReview = "يحتاج مراجعة"
     }
 
-    static func == (lhs: PhotoItem, rhs: PhotoItem) -> Bool { lhs.id == rhs.id }
+    /// مساواة تشمل كل ما يظهر للمصور ويتغير أثناء العمل:
+    /// التعديل والتقييم والمصغرة والبريست والتحقق. مقارنة
+    /// id وحده كانت تجعل تغيير edit غير مرئي لأي مقارنة
+    /// SwiftUI تعتمد Equatable فلا تُعاد رسم الخلية/اللوحة.
+    /// previewData الكبيرة مستثناة عمدًا: لا تتغير بعد
+    /// الاستيراد، ومقارنتها في شبكة مئات الصور مكلفة.
+    static func == (lhs: PhotoItem, rhs: PhotoItem) -> Bool {
+        lhs.id == rhs.id
+            && lhs.edit == rhs.edit
+            && lhs.isStarred == rhs.isStarred
+            && lhs.isRejected == rhs.isRejected
+            && lhs.rating == rhs.rating
+            && lhs.thumbnailData == rhs.thumbnailData
+            && lhs.appliedPresetName == rhs.appliedPresetName
+            && lhs.verification == rhs.verification
+            && lhs.hasPreview == rhs.hasPreview
+    }
 }
