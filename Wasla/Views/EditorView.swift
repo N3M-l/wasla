@@ -43,7 +43,11 @@ struct EditorView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    private var isCompact: Bool { horizontalSizeClass == .compact }
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    private var isCompact: Bool {
+        horizontalSizeClass == .compact || verticalSizeClass == .compact
+    }
+    @State private var compactCollapsed = false
 
     @State private var rendered: UIImage?
     @State private var original: UIImage?
@@ -113,6 +117,7 @@ struct EditorView: View {
     @State private var renameMaskText = ""
     @State private var showClearHistory = false
     @State private var historyLoadGeneration = 0
+    @State private var historyLoading = false
     /// ترقيم صفحات اللوحات الطويلة بدل تمريرها: تمرير اللوحة
     /// كان يسرق سحب المنزلقات (قيمة ثابتة +0.00 على الجهاز
     /// والمحاكي)، فلا ScrollView حول لوحة المحرر بعد اليوم.
@@ -237,7 +242,12 @@ struct EditorView: View {
                     message: newValue)
             }
         }
-        .onAppear { loadCurrentPhoto() }
+        .onAppear {
+            loadCurrentPhoto()
+            if copiedSnapshot == nil, let stored = EditClipboard.load() {
+                copiedSnapshot = EditSnapshot(edit: stored, presetName: nil)
+            }
+        }
         .onChange(of: photo.edit) { rerender() }
         .onDisappear {
             renderTask?.cancel()
@@ -245,7 +255,7 @@ struct EditorView: View {
             autoTask?.cancel()
             // «تم» والمسح للإغلاق على السواء: آخر حالة تعديل
             // تُحفظ هنا مباشرة، لا عبر نسخة عند الشاشة الأم.
-            persistHistory()
+            persistHistory(leaving: true)
             persistPhoto(photo)
         }
         .sheet(isPresented: $showShare) { ShareSheet(items: shareURLs) }
@@ -288,6 +298,8 @@ struct EditorView: View {
                         photo.edit = EditClipboard.applying(
                             groups: groups, from: copied.edit,
                             to: photo.edit)
+                        photo.appliedPresetName = nil
+                        selectedMaskID = photo.edit.masks.first?.id
                     }
                 }
             }
@@ -315,18 +327,41 @@ struct EditorView: View {
     /// آيفون: صورة أعلى، تبويبات أقسام، لوحة منزلقات، مصغرات،
     /// شريط أدوات سفلي — كما مرجع الآيفون.
     private var compactBody: some View {
+        GeometryReader { proxy in
+            let short = proxy.size.height < 430 && proxy.size.width >= 580
+            let showStrip = proxy.size.height > 570 && filmstripItems.count > 1
+            VStack(spacing: 0) {
+                if compactCollapsed {
+                    imageArea
+                } else if short {
+                    HStack(spacing: 0) {
+                        compactControls.frame(width: min(350, proxy.size.width * 0.48))
+                        verticalHairline
+                        imageArea
+                    }
+                } else {
+                    imageArea
+                    compactControls.frame(height: min(
+                        compactPanelHeight + (tool == .edit ? 54 : 0),
+                        max(100, (proxy.size.height - (showStrip ? 124 : 56)) * 0.62)))
+                }
+                if showStrip && !compactCollapsed {
+                    WaslaHairline()
+                    filmstripBar(thumbSize: 52)
+                }
+                WaslaHairline()
+                bottomToolBar
+            }
+        }
+    }
+
+    private var compactControls: some View {
         VStack(spacing: 0) {
-            imageArea
             if tool == .edit {
-                sectionTabs
+                sectionTabs.fixedSize(horizontal: false, vertical: true)
                 WaslaHairline()
             }
             compactPanel
-                .frame(height: compactPanelHeight)
-            WaslaHairline()
-            filmstripBar(thumbSize: 52)
-            WaslaHairline()
-            bottomToolBar
         }
     }
 
@@ -334,7 +369,7 @@ struct EditorView: View {
     /// تحتها EXIF ومصغرات وشريط نسخ/لصق وعدّاد — كما المرجع.
     private var regularBody: some View {
         HStack(spacing: 0) {
-            toolRail
+            ScrollView(.vertical, showsIndicators: false) { toolRail }.frame(width: 72)
             if !panelsHidden {
                 verticalHairline
                 sidePanel
@@ -354,13 +389,15 @@ struct EditorView: View {
     private var imageColumn: some View {
         VStack(spacing: 0) {
             imageArea
-            if let exif, !exif.stripParts.isEmpty {
-                exifStrip(exif)
+            if !panelsHidden {
+                if let exif, !exif.stripParts.isEmpty {
+                    exifStrip(exif)
+                    WaslaHairline()
+                }
+                filmstripBar(thumbSize: 72)
                 WaslaHairline()
+                copyPasteBar
             }
-            filmstripBar(thumbSize: 72)
-            WaslaHairline()
-            copyPasteBar
         }
     }
 
@@ -374,6 +411,16 @@ struct EditorView: View {
                     undoButton
                     redoButton
                     beforeAfterButton
+                    Button {
+                        compactCollapsed.toggle()
+                    } label: {
+                        Image(systemName: compactCollapsed
+                              ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(compactCollapsed ? "إظهار الأدوات" : "إخفاء الأدوات")
+                    .accessibilityIdentifier("editor-toggle-panels")
                     Spacer(minLength: 4)
                     exportButton
                 }
@@ -474,7 +521,7 @@ struct EditorView: View {
                             in: RoundedRectangle(cornerRadius: 9))
                 .accessibilityLabel("جارٍ التصدير")
         } else {
-            WaslaPrimaryButton(title: "تصدير", icon: "square.and.arrow.up",
+            WaslaPrimaryButton(title: "تصدير", icon: isCompact ? nil : "square.and.arrow.up",
                                isDisabled: photo.previewData == nil
                                    && photo.originalURL == nil) {
                 exportCurrent()
@@ -936,6 +983,7 @@ struct EditorView: View {
     private func toolBarButton(_ item: Tool) -> some View {
         let isSelected = tool == item
         return Button {
+            compactCollapsed = false
             tool = item
         } label: {
             VStack(spacing: 3) {
@@ -985,9 +1033,6 @@ struct EditorView: View {
             railButton(.crop)
             railButton(.masks)
             railButton(.filters)
-            railActionButton(icon: "doc.on.doc", title: "نسخ") {
-                copyEdits()
-            }
             railButton(.rating)
             Spacer(minLength: 4)
             Button {
@@ -1019,6 +1064,7 @@ struct EditorView: View {
     private func railButton(_ item: Tool) -> some View {
         let isSelected = tool == item
         return Button {
+            panelsHidden = false
             tool = item
         } label: {
             VStack(spacing: 4) {
@@ -1107,9 +1153,7 @@ struct EditorView: View {
 
     // MARK: - لوحتا الأدوات
 
-    /// ارتفاع لوحة آيفون يتوسع حسب المحتوى الحالي بدل
-    /// تمريرها: لا ScrollView حول المنزلقات أبدًا، لأن
-    /// تمرير اللوحة كان يلغي تتبّع المنزلق فلا تتغير قيمته.
+    /// الحجم المفضل قبل تقييده بارتفاع النافذة.
     private var compactPanelHeight: CGFloat {
         switch tool {
         case .edit:
@@ -1139,41 +1183,43 @@ struct EditorView: View {
         }
     }
 
-    /// لوحة آيفون تحت التبويبات: محتوى القسم أو الأداة
-    /// الحالية في لوحة ثابتة لا تُمرَّر.
     private var compactPanel: some View {
-        panelContent
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity,
-                   alignment: .topLeading)
-            .background(WaslaTheme.panel)
-            .clipped()
+        ScrollView(.vertical) {
+            panelContent
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .id(tool.rawValue + section.rawValue + selectedControlID)
+        .background(WaslaTheme.panel)
     }
 
-    /// لوحة آيباد اليمين: هيستوغرام RGB أعلى، ثم تبويبات
-    /// أقسام ومحتوى القسم الحالي في لوحة ثابتة لا تُمرَّر
-    /// (الأكورديون داخل ScrollView كان يسرق سحب المنزلق).
     private var sidePanel: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !histogram.isEmpty {
-                histogramBox
-                    .padding(.horizontal, 14)
-                    .padding(.top, 12)
-                    .padding(.bottom, 6)
-            }
+        VStack(spacing: 0) {
             if tool == .edit {
                 sectionTabs
                 WaslaHairline()
             }
-            panelContent
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !histogram.isEmpty && tool == .edit { histogramBox }
+                    if tool == .edit && (section == .light || section == .effects) {
+                        ForEach(controlTabs(for: section)) { tab in
+                            controlContent(section, activeID: tab.id)
+                        }
+                    } else {
+                        panelContent
+                    }
+                }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity,
-                       alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .id(tool.rawValue + section.rawValue)
         }
         .background(WaslaTheme.panel)
-        .clipped()
     }
 
     /// مبدّل تبويبات صغير للوحات الطويلة (أقنعة/فلاتر)
@@ -2052,7 +2098,14 @@ struct EditorView: View {
 
     /// حفظ تاريخ التحرير دائمًا بجانب الصورة (ملف جانبي
     /// بمعرفها) — كتابة متسلسلة في الخلفية لا تحجب الواجهة.
-    private func persistHistory() {
+    private func persistHistory(leaving: Bool = false) {
+        if historyLoading {
+            // Only the delta is available until load completes.
+            if leaving && !history.isEmpty {
+                EditHistoryStore.mergeAsync(history, photoID: photo.id)
+            }
+            return
+        }
         EditHistoryStore.saveAsync(history, photoID: photo.id)
     }
 
@@ -2060,6 +2113,7 @@ struct EditorView: View {
     /// الحالي لا يُمس.
     private func clearEditHistory() {
         historyLoadGeneration += 1
+        historyLoading = false
         history.reset()
         dragStart = nil
         EditHistoryStore.clearAsync(photoID: photo.id)
@@ -2258,7 +2312,7 @@ struct EditorView: View {
         guard item.id != photo.id, !isSwitching else { return }
         isSwitching = true
         let outgoing = photo
-        persistHistory()
+        persistHistory(leaving: true)
         persistPhoto(outgoing)
         Task { @MainActor in
             if let data = outgoing.previewData {
@@ -2326,6 +2380,7 @@ struct EditorView: View {
         // تُدمج بعده ولا تُدهس.
         history.reset()
         historyLoadGeneration += 1
+        historyLoading = true
         let historyGeneration = historyLoadGeneration
         let historyPhotoID = photo.id
         selectedMaskID = photo.edit.masks.first?.id
@@ -2335,9 +2390,11 @@ struct EditorView: View {
             let loaded = await EditHistoryStore.loadAsync(
                 photoID: historyPhotoID)
             guard photo.id == historyPhotoID,
-                  historyGeneration == historyLoadGeneration,
-                  let loaded else { return }
-            history = loaded.mergingSession(history)
+                  historyGeneration == historyLoadGeneration else { return }
+            historyLoading = false
+            let editedWhileLoading = !history.isEmpty
+            if let loaded { history = loaded.mergingSession(history) }
+            if editedWhileLoading && !isSwitching { persistHistory() }
         }
         // لا فك كامل الدقة على الخيط الرئيسي عند الفتح:
         // الأصل المعروض ومصدر رسم المعاينة نسخة 1600px
@@ -3543,9 +3600,9 @@ private struct NativeEditorSlider: UIViewRepresentable {
         slider.addTarget(context.coordinator,
                          action: #selector(Coordinator.valueChanged(_:)),
                          for: .valueChanged)
-        slider.addTarget(context.coordinator,
-                         action: #selector(Coordinator.editingBegan(_:)),
-                         for: .touchDown)
+        slider.trackingBegan = { [weak coordinator = context.coordinator] control in
+            coordinator?.editingBegan(control)
+        }
         slider.addTarget(context.coordinator,
                          action: #selector(Coordinator.editingEnded(_:)),
                          for: [.touchUpInside, .touchUpOutside,
@@ -3555,6 +3612,8 @@ private struct NativeEditorSlider: UIViewRepresentable {
 
     func updateUIView(_ slider: FullAreaSlider, context: Context) {
         context.coordinator.parent = self
+        slider.minimumTrackTintColor = clearTrack ? .clear : .white
+        slider.maximumTrackTintColor = clearTrack ? .clear : UIColor.white.withAlphaComponent(0.35)
         slider.minimumValue = Float(range.lowerBound)
         slider.maximumValue = Float(range.upperBound)
         // أثناء التتبّع لا ندهس موضع المقبض بقيمة الواجهة:
@@ -3628,8 +3687,12 @@ private final class FullAreaSlider: UISlider {
         }
     }
 
+    var trackingBegan: ((UISlider) -> Void)?
+
     override func beginTracking(_ touch: UITouch,
                                 with event: UIEvent?) -> Bool {
+        // Capture the undo snapshot before a tap moves the thumb.
+        trackingBegan?(self)
         updateValue(for: touch)
         return true
     }

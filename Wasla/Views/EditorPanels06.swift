@@ -484,9 +484,10 @@ struct CropPanel: View {
 
 /// اختيار مجموعات الإعدادات للصق الانتقائي (محرر ومكتبة).
 struct CopyGroupsSheet: View {
+    var targetCount: Int = 1
     let onApply: (Set<EditGroup>) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var selected: Set<EditGroup> = Set(EditGroup.allCases)
+    @State private var selected: Set<EditGroup> = EditGroup.defaults
 
     var body: some View {
         VStack(spacing: 0) {
@@ -543,7 +544,7 @@ struct CopyGroupsSheet: View {
                 onApply(selected)
                 dismiss()
             } label: {
-                Text("لصق المختار")
+                Text("تطبيق على \(targetCount) صورة")
                     .font(.headline)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: 52)

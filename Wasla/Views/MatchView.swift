@@ -211,7 +211,7 @@ struct MatchView: View {
             }
         }
         .sheet(isPresented: $showPasteGroups) {
-            CopyGroupsSheet { groups in
+            CopyGroupsSheet(targetCount: selectedRecords().count) { groups in
                 applyClipboardToSelection(groups: groups)
             }
         }
@@ -1350,6 +1350,7 @@ struct MatchView: View {
     private func persist(_ edited: PhotoItem) {
         guard let record = allRecords.first(where: { $0.id == edited.id })
         else { return }
+        if record.edit != edited.edit { record.exportedAt = nil }
         record.edit = edited.edit
         record.appliedPresetName = edited.appliedPresetName
         record.isStarred = edited.isStarred
@@ -1621,17 +1622,35 @@ struct MatchView: View {
                                                      edit: edit)
                 }.value
                 guard isCurrent(generation) else { return }
-                record.edit = edit
-                record.verificationRaw = (thumbnail != nil
-                    ? PhotoItem.Verification.ok : .needsReview).rawValue
-                if let thumbnail {
-                    setThumbnail(id: record.id, data: thumbnail)
-                    writeThumbnailCache(id: record.id, data: thumbnail)
-                    tally.recordSuccess()
-                } else {
+                guard let thumbnail else {
                     tally.recordFailure()
+                    continue
                 }
-                _ = saveContext()
+                let before = EditSnapshot(edit: record.edit,
+                                          presetName: record.appliedPresetName)
+                guard edit != before.edit else {
+                    tally.recordSuccess()
+                    continue
+                }
+                let stamp = record.exportedAt
+                let verification = record.verificationRaw
+                record.edit = edit
+                record.appliedPresetName = nil
+                record.exportedAt = nil
+                record.verificationRaw = PhotoItem.Verification.ok.rawValue
+                guard saveContext() else {
+                    record.edit = before.edit
+                    record.appliedPresetName = before.presetName
+                    record.exportedAt = stamp
+                    record.verificationRaw = verification
+                    tally.recordFailure()
+                    break
+                }
+                EditHistoryStore.appendAsync(before: before,
+                    current: EditSnapshot(edit: edit, presetName: nil), photoID: id)
+                setThumbnail(id: id, data: thumbnail)
+                writeThumbnailCache(id: id, data: thumbnail)
+                tally.recordSuccess()
             }
             statusMessage = tally.summary(action: "لصق الإعدادات")
             finishOperation(generation: generation)

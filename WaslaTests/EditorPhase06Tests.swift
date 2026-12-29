@@ -453,6 +453,23 @@ final class EditorPhase06Tests: XCTestCase {
         XCTAssertEqual(noiseCropOptics.saturation, target.saturation)
     }
 
+    func testBatchPastePreservesGeometryAndLocalEditsUnlessRequested() {
+        var source = makeSource()
+        source.maskEnabled = true
+        source.maskExposure = 1
+        let target = makeTarget()
+        let pasted = EditClipboard.applying(groups: EditGroup.defaults,
+                                           from: source, to: target)
+        XCTAssertEqual(pasted.texture, source.texture)
+        XCTAssertEqual(pasted.crop, target.crop)
+        XCTAssertEqual(pasted.straighten, target.straighten)
+        XCTAssertEqual(pasted.maskEnabled, target.maskEnabled)
+        XCTAssertEqual(pasted.maskExposure, target.maskExposure)
+        let masks = EditClipboard.applying(groups: [.masks], from: source, to: target)
+        XCTAssertEqual(masks.maskExposure, source.maskExposure)
+        XCTAssertEqual(masks.texture, target.texture)
+    }
+
     func testEditClipboardEmptyAndAllGroups() {
         let source = makeSource()
         let target = makeTarget()
@@ -469,6 +486,6 @@ final class EditorPhase06Tests: XCTestCase {
             "كل المجموعات تنسخ الوصفة كاملة")
         XCTAssertEqual(Set(EditGroup.allCases),
                        [.light, .color, .curve, .effects,
-                        .detail, .noise, .crop, .optics])
+                        .detail, .noise, .crop, .optics, .masks])
     }
 }

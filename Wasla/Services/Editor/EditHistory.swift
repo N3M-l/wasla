@@ -202,6 +202,22 @@ enum EditHistoryStore {
         ioQueue.async { save(history, photoID: photoID) }
     }
 
+    // Serialize the whole read/modify/write with editor saves and loads.
+    static func appendAsync(before: EditSnapshot, current: EditSnapshot, photoID: UUID) {
+        ioQueue.async {
+            var history = load(photoID: photoID) ?? EditHistory()
+            history.record(before: before, current: current)
+            save(history, photoID: photoID)
+        }
+    }
+
+    static func mergeAsync(_ session: EditHistory, photoID: UUID) {
+        ioQueue.async {
+            let saved = load(photoID: photoID) ?? EditHistory()
+            save(saved.mergingSession(session), photoID: photoID)
+        }
+    }
+
     static func clearAsync(photoID: UUID) {
         ioQueue.async { clear(photoID: photoID) }
     }

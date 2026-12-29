@@ -8,10 +8,12 @@ enum EditGroup: String, CaseIterable, Identifiable, Sendable {
     case color = "الألوان"
     case curve = "المنحنى"
     case effects = "التأثيرات"
+    case masks = "الأقنعة"
     case detail = "التفاصيل"
     case noise = "إزالة النويز"
     case crop = "القص والاستقامة"
     case optics = "التصحيح البصري"
+    static let defaults = Set(allCases).subtracting([.crop, .masks])
     var id: String { rawValue }
 }
 
@@ -47,6 +49,8 @@ enum EditClipboard {
             result.dehaze = source.dehaze
             result.texture = source.texture
             result.vignette = source.vignette
+        }
+        if groups.contains(.masks) {
             result.maskEnabled = source.maskEnabled
             result.maskInverted = source.maskInverted
             result.maskExposure = source.maskExposure
