@@ -407,49 +407,33 @@ extension WaslaUITests {
                                      attempts: Int = 8) -> Bool {
         for attempt in 0..<attempts {
             if safelyHittable(app, element) { return true }
-            if app.frame.width > 700 {
-                // آيباد: الأقسام أكورديون عمودي في لوحة جانبية،
-                // لا شريط أفقي. السحب الأفقي لا يكشف قسمًا تحت
-                // الطية (فشل detail). اسحب عموديًا داخل اللوحة
-                // باتجاه موضع العنصر الفعلي: تحت المنتصف يُسحب
-                // لأعلى لكشفه، وفوقه لأسفل.
-                let screen = app.frame
-                let panelX = element.exists
-                    ? min(max(element.frame.midX / screen.width,
-                              0.55), 0.95)
-                    : 0.82
-                let revealBelow = !element.exists
-                    || element.frame.midY > screen.midY
-                let from = CGVector(dx: panelX,
-                                    dy: revealBelow ? 0.65 : 0.35)
-                let to = CGVector(dx: panelX,
-                                  dy: revealBelow ? 0.35 : 0.65)
-                app.coordinate(withNormalizedOffset: from)
-                    .press(forDuration: 0.05,
-                           thenDragTo: app.coordinate(
-                               withNormalizedOffset: to))
-            } else {
-                // شريط تبويبات أفقي: اسحب على ارتفاع الشريط
-                // الفعلي (من إطار العنصر نفسه، لا نسبة ثابتة قد
-                // تقع على الصورة أو اللوحة فلا يتحرك الشريط)،
-                // وباتجاه يكشف العنصر: في RTL الأقسام اللاحقة
-                // يسار الشاشة فيُسحب يمينًا لكشفها، والعكس.
-                let screen = app.frame
-                let midY = element.exists
-                    ? min(max(element.frame.midY / screen.height,
-                              0.1), 0.9)
-                    : 0.62
-                let revealLeft = !element.exists
-                    || element.frame.midX < screen.midX
-                let from = CGVector(dx: revealLeft ? 0.25 : 0.75,
-                                    dy: midY)
-                let to = CGVector(dx: revealLeft ? 0.75 : 0.25,
-                                  dy: midY)
-                app.coordinate(withNormalizedOffset: from)
-                    .press(forDuration: 0.05,
-                           thenDragTo: app.coordinate(
-                               withNormalizedOffset: to))
-            }
+            // الأشرطة أفقية على الجهازين (آيفون أسفل الصورة،
+            // وآيباد داخل اللوحة الجانبية اليمنى). اسحب أفقيًا
+            // على ارتفاع الشريط الفعلي من إطار العنصر، وداخل
+            // حدود الشريط نفسه لا عبر الشاشة كلها، وباتجاه
+            // يكشف العنصر: في RTL اللاحق يسارًا فيُسحب يمينًا.
+            let screen = app.frame
+            let wide = screen.width > 700
+            let stripLeft: CGFloat = wide ? 0.70 : 0.25
+            let stripRight: CGFloat = wide ? 0.95 : 0.75
+            let stripCenterX = screen.width
+                * (stripLeft + stripRight) / 2
+            let midY = element.exists
+                ? min(max(element.frame.midY / screen.height,
+                          0.1), 0.9)
+                : 0.62
+            let revealLeft = !element.exists
+                || element.frame.midX < stripCenterX
+            let from = CGVector(dx: revealLeft ? stripLeft
+                                               : stripRight,
+                                dy: midY)
+            let to = CGVector(dx: revealLeft ? stripRight
+                                             : stripLeft,
+                              dy: midY)
+            app.coordinate(withNormalizedOffset: from)
+                .press(forDuration: 0.05,
+                       thenDragTo: app.coordinate(
+                           withNormalizedOffset: to))
             Thread.sleep(forTimeInterval: 0.4)
         }
         return safelyHittable(app, element)

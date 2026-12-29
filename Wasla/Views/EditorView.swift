@@ -1274,33 +1274,58 @@ struct EditorView: View {
     /// أقسام سفلية بأيقونة واسم كما لايت روم (بهوية وَصلة):
     /// تلقائي فعل فوري، ثم الأقسام، والمفعّل أحمر بخلفية.
     private var sectionTabs: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
-                Button {
-                    runAuto()
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: "wand.and.stars")
-                            .font(.system(size: 18))
-                        Text("تلقائي")
-                            .font(.caption2)
-                            .lineLimit(1)
+        Group {
+            if isCompact {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 2) {
+                        autoTab
+                        ForEach(Section.allCases) { item in
+                            sectionTab(item)
+                        }
                     }
-                    .frame(minWidth: 62, minHeight: 52)
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 6)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(WaslaTheme.textSecondary)
-                .disabled(photo.previewData == nil || isAnalyzing)
-                .accessibilityIdentifier("editor-auto")
-                .accessibilityLabel("تلقائي — إضاءة ولون ونويز")
-                ForEach(Section.allCases) { item in
-                    sectionTab(item)
+            } else {
+                // آيباد: اللوحة 340 والتبويبات الثمانية تفيض
+                // عنها أفقيًا فتختفي أقسام (detail/noise)
+                // خلف القص. صفّان من أربعة: الكل ظاهر دائمًا
+                // بلا تمرير وبلا قسم مخفي.
+                LazyVGrid(columns: Array(
+                    repeating: GridItem(.flexible(), spacing: 2),
+                    count: 4), spacing: 2) {
+                    autoTab
+                    ForEach(Section.allCases) { item in
+                        sectionTab(item)
+                    }
                 }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
             }
-            .padding(.horizontal, 6)
         }
         .background(WaslaTheme.background)
+    }
+
+    private var autoTab: some View {
+        Button {
+            runAuto()
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: 18))
+                Text("تلقائي")
+                    .font(.caption2)
+                    .lineLimit(1)
+            }
+            .frame(minWidth: isCompact ? 62 : 0,
+                   maxWidth: isCompact ? nil : .infinity,
+                   minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(WaslaTheme.textSecondary)
+        .disabled(photo.previewData == nil || isAnalyzing)
+        .accessibilityIdentifier("editor-auto")
+        .accessibilityLabel("تلقائي — إضاءة ولون ونويز")
     }
 
     private func sectionTab(_ item: Section) -> some View {
@@ -1318,7 +1343,9 @@ struct EditorView: View {
                                                       : .regular))
                     .lineLimit(1)
             }
-            .frame(minWidth: 68, minHeight: 52)
+            .frame(minWidth: isCompact ? 68 : 0,
+                   maxWidth: isCompact ? nil : .infinity,
+                   minHeight: 52)
             .background(isSelected ? WaslaTheme.panelElevated
                                    : Color.clear,
                         in: RoundedRectangle(cornerRadius: 10))
