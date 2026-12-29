@@ -494,12 +494,19 @@ extension WaslaUITests {
             .firstMatch
         XCTAssertTrue(slider.waitForExistence(timeout: 5),
                       "منزلق التعريض يجب أن يظهر")
+        // عنصر المنزلق هو المسار نفسه بارتفاع 44: كان
+        // إطاره يتمدد إلى 89 فمنتصفه فوق المسار والسحب
+        // يمر بلا أثر.
+        XCTAssertEqual(slider.frame.height, 44, accuracy: 1,
+                       "إطار المنزلق يجب أن يكون ارتفاع المسار "
+                       + "44 (الفعلي: \(slider.frame))")
         let valueBefore = slider.value as? String ?? ""
-        // سحب بإصبع من المقبض (منتصف المسار عند قيمة صفر)
-        // إلى قرب الطرف، بإحداثيات العنصر نفسه وبسرعة بطيئة
-        // كما إصبع المصور، لا قفزة سريعة يبتلعها التمرير.
+        // سحب بإصبع من نقطة بعيدة عن المقبض (المقبض عند
+        // المنتصف لقيمة صفر) على المسار نفسه إلى قرب
+        // الطرف: لمس أي نقطة بصف السلايدر يحرّكه، لا
+        // المقبض وحده. بسرعة بطيئة كما إصبع المصور.
         let dragStart = slider.coordinate(
-            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
         let dragEnd = slider.coordinate(
             withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
         dragStart.press(forDuration: 0.1, thenDragTo: dragEnd,

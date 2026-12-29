@@ -3471,6 +3471,11 @@ struct EditorSlider: View {
                 accessibilityLabel: accessibilityLabel,
                 accessibilityValue: accessibilityValue,
                 onEditingChanged: onEditingChanged)
+                // ارتفاع المسار نفسه 44 قسرًا: بلا هذا يتمدد
+                // عنصر UIKit عموديًا داخل اللوحة (قيس إطاره
+                // 89) فيصير منتصف إطاره فوق المسار، ولمس
+                // المنتصف لا يحرّك شيئًا على الجهاز والاختبار.
+                .frame(height: 44)
         }
         .frame(height: 44)
         .environment(\.layoutDirection, .leftToRight)
@@ -3491,8 +3496,16 @@ private struct NativeEditorSlider: UIViewRepresentable {
         Coordinator(parent: self)
     }
 
-    func makeUIView(context: Context) -> UISlider {
-        let slider = UISlider()
+    /// الحجم المقترح للمسار فقط: عرض كامل وارتفاع 44،
+    /// فلا يتمدد العنصر ليملأ فراغ اللوحة عموديًا.
+    func sizeThatFits(_ proposal: ProposedViewSize,
+                      uiView: FullAreaSlider,
+                      context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 320, height: 44)
+    }
+
+    func makeUIView(context: Context) -> FullAreaSlider {
+        let slider = FullAreaSlider()
         slider.semanticContentAttribute = .forceLeftToRight
         slider.minimumTrackTintColor = clearTrack
             ? .clear : .white
@@ -3513,7 +3526,7 @@ private struct NativeEditorSlider: UIViewRepresentable {
         return slider
     }
 
-    func updateUIView(_ slider: UISlider, context: Context) {
+    func updateUIView(_ slider: FullAreaSlider, context: Context) {
         context.coordinator.parent = self
         slider.minimumValue = Float(range.lowerBound)
         slider.maximumValue = Float(range.upperBound)
@@ -3545,6 +3558,59 @@ private struct NativeEditorSlider: UIViewRepresentable {
             parent.value = Double(slider.value)
             parent.onEditingChanged(false)
         }
+    }
+}
+
+/// منزلق بمنطقة لمس كاملة: لمس أي نقطة في صف المسار
+/// (ارتفاعه 44) يضع المقبض عندها ويتتبّع السحب، لا
+/// المقبض وحده كما افتراضي UISlider. المسار متمركز
+/// عموديًا في الإطار دائمًا فيطابق التدرج خلفه ومنتصف
+/// عنصر إمكانية الوصول.
+private final class FullAreaSlider: UISlider {
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: 44)
+    }
+
+    override func trackRect(forBounds bounds: CGRect) -> CGRect {
+        CGRect(x: bounds.minX + 2,
+               y: bounds.midY - 2,
+               width: max(bounds.width - 4, 0),
+               height: 4)
+    }
+
+    override func point(inside point: CGPoint,
+                        with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -6, dy: -6).contains(point)
+    }
+
+    private func updateValue(for touch: UITouch) {
+        let track = trackRect(forBounds: bounds)
+        let thumbWidth = thumbRect(forBounds: bounds,
+                                   trackRect: track,
+                                   value: value).width
+        let minX = track.minX + thumbWidth / 2
+        let maxX = track.maxX - thumbWidth / 2
+        guard maxX > minX else { return }
+        let x = min(max(touch.location(in: self).x, minX), maxX)
+        let ratio = Float((x - minX) / (maxX - minX))
+        let newValue = minimumValue
+            + ratio * (maximumValue - minimumValue)
+        if newValue != value {
+            value = newValue
+            sendActions(for: .valueChanged)
+        }
+    }
+
+    override func beginTracking(_ touch: UITouch,
+                                with event: UIEvent?) -> Bool {
+        updateValue(for: touch)
+        return true
+    }
+
+    override func continueTracking(_ touch: UITouch,
+                                   with event: UIEvent?) -> Bool {
+        updateValue(for: touch)
+        return true
     }
 }
 
