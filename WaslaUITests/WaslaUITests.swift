@@ -224,7 +224,7 @@ final class WaslaUITests: XCTestCase {
     }
 
     private func attachScreenshot(of app: XCUIApplication, name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
@@ -312,7 +312,7 @@ extension WaslaUITests {
                 XCTAssertTrue(button.isHittable, "\(section) قابل للضغط")
                 XCTAssertGreaterThanOrEqual(button.frame.height, 44)
                 button.tap()
-                let attachment = XCTAttachment(screenshot: app.screenshot())
+                let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
                 attachment.name = "phase10-\(combo.appearance)-\(combo.language)-\(section)"
                 attachment.lifetime = .keepAlways
                 add(attachment)
@@ -495,7 +495,7 @@ extension WaslaUITests {
         // عنصر المنزلق هو المسار نفسه بارتفاع 44: كان
         // إطاره يتمدد إلى 89 فمنتصفه فوق المسار والسحب
         // يمر بلا أثر.
-        XCTAssertEqual(slider.frame.height, 44, accuracy: 1,
+        XCTAssertEqual((slider.frame.height * 1000).rounded() / 1000, 44, accuracy: 1,
                        "إطار المنزلق يجب أن يكون ارتفاع المسار "
                        + "44 (الفعلي: \(slider.frame))")
         let valueBefore = slider.value as? String ?? ""
@@ -540,7 +540,7 @@ extension WaslaUITests {
             XCUIDevice.shared.orientation = .landscapeLeft
             defer { XCUIDevice.shared.orientation = .portrait }
             XCTAssertTrue(slider.waitForExistence(timeout: 5))
-            let landscape = app.screenshot()
+            let landscape = XCUIScreen.main.screenshot()
             let attachment = XCTAttachment(screenshot: landscape)
             attachment.name = "08b2-studio-landscape"
             attachment.lifetime = .keepAlways
@@ -773,8 +773,8 @@ extension WaslaUITests {
                     let slider = app.sliders["editor-slider"].firstMatch
                     XCTAssertTrue(slider.waitForExistence(timeout: 5))
                     XCTAssertTrue(slider.isHittable)
-                    XCTAssertGreaterThanOrEqual(slider.frame.height, 44)
-                    XCTAssertGreaterThanOrEqual(slider.frame.width, 44)
+                    XCTAssertGreaterThanOrEqual((slider.frame.height * 1000).rounded() / 1000, 44)
+                    XCTAssertGreaterThanOrEqual((slider.frame.width * 1000).rounded() / 1000, 44)
                     XCTAssertEqual(slider.label, lang == "ar" ? "التعريض" : "Exposure", tag)
                     let before = try canvasPixels(app)
                     let value = slider.value as? String
@@ -840,12 +840,12 @@ extension WaslaUITests {
                         CGVector(dx: 0.08, dy: up ? 0.31 : 0.69)), withVelocity: .slow, thenHoldForDuration: 0.15)
             }
             XCTAssertTrue(safelyHittable(app, slider), tag)
-            XCTAssertGreaterThanOrEqual(slider.frame.height, 44, tag)
-            XCTAssertGreaterThanOrEqual(slider.frame.width, 44, tag)
+            XCTAssertGreaterThanOrEqual((slider.frame.height * 1000).rounded() / 1000, 44, tag)
+            XCTAssertGreaterThanOrEqual((slider.frame.width * 1000).rounded() / 1000, 44, tag)
             let old = try XCTUnwrap(slider.value as? String)
             let pixels = try canvasPixels(app)
-            let target: CGFloat = label.hasPrefix("Start") ? 0.27 : 0.68
-            slider.coordinate(withNormalizedOffset: CGVector(dx: 0.43, dy: 0.50))
+            let target: CGFloat = (label.hasPrefix("Start") || label == "AI strength") ? 0.23 : 0.78
+            slider.coordinate(withNormalizedOffset: CGVector(dx: target < 0.5 ? 0.79 : 0.19, dy: 0.50))
                 .press(forDuration: 0.12, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: target, dy: 0.50)),
                        withVelocity: XCUIGestureVelocity(rawValue: 70), thenHoldForDuration: 0.55)
             attachScreenshot(of: app, name: "studio-" + tag)

@@ -198,30 +198,7 @@ enum RawEngine {
               filter.nativeSize.width > 0, filter.nativeSize.height > 0
         else { return nil }
         return Probe(nativeSize: filter.nativeSize,
-                     exposesRawStageNoise: rawStageKeys(in: filter) != nil)
-    }
-
-    private struct RawStageKeys {
-        var luminanceNoise: String
-        var colorNoise: String
-        var detail: String?
-        var sharpness: String?
-    }
-
-    /// مفاتيح مرحلة RAW كما يعرضها المرشح فعليًا في attributes،
-    /// بمطابقة لاحقة الاسم حتى لا نرتبط بصياغة مفتاح واحدة.
-    private static func rawStageKeys(in filter: CIRAWFilter) -> RawStageKeys? {
-        let keys = Array(filter.attributes.keys)
-        func find(_ suffix: String) -> String? {
-            keys.first { $0.lowercased().hasSuffix(suffix.lowercased()) }
-        }
-        guard let luminance = find("luminanceNoiseReductionAmount"),
-              let color = find("colorNoiseReductionAmount")
-        else { return nil }
-        return RawStageKeys(luminanceNoise: luminance,
-                            colorNoise: color,
-                            detail: find("detailAmount"),
-                            sharpness: find("sharpnessAmount"))
+                     exposesRawStageNoise: filter.isLuminanceNoiseReductionSupported && filter.isColorNoiseReductionSupported)
     }
 
     /// نتيجة فك RAW وتطبيق الوصفة قبل أي إخراج بكسلات —
@@ -340,56 +317,24 @@ enum RawEngine {
         } else {
             filter.scaleFactor = 1
         }
-        // وضع مسودة للمعاينة المصغرة السريعة فقط إن عرّضه النظام؛
-        // التصدير الكامل والقصّة 100% بلا مسودة أبدًا.
-        if maxDimension != nil,
-           filter.attributes.keys.contains(where: {
-               $0.lowercased().hasSuffix("draftmodeenabled")
-           }),
-           let key = filter.attributes.keys.first(where: {
-               $0.lowercased().hasSuffix("draftmodeenabled")
-           }) {
-            filter.setValue(true, forKey: key)
+        // CIRAWFilter's attribute names are not necessarily writable KVC keys.
+        filter.isDraftModeEnabled = maxDimension != nil
+        var recipe = edit
+        if filter.isLensCorrectionSupported {
+            filter.isLensCorrectionEnabled = edit.lensCorrection
+            recipe.lensCorrection = false
         }
-
-        // تصحيح بصري مرحلة 06: يُضبط فقط إن عرض النظام مفاتيحه
-        // فعليًا في attributes، وإلا يبقى بلا أثر ويُذكر في الواجهة
-        let attributeKeys = Array(filter.attributes.keys)
-        func opticsKey(_ fragments: [String]) -> String? {
-            attributeKeys.first { key in
-                let lower = key.lowercased()
-                return fragments.allSatisfy { lower.contains($0) }
+        let usedRawStageNoise = filter.isLuminanceNoiseReductionSupported
+            && filter.isColorNoiseReductionSupported
+        if usedRawStageNoise {
+            filter.luminanceNoiseReductionAmount = Float(edit.noiseReduction / 100 * 0.9)
+            filter.colorNoiseReductionAmount = Float(edit.colorNoiseReduction / 100 * 0.9)
+            if filter.isDetailSupported {
+                filter.detailAmount = Float(edit.noiseDetail / 100)
             }
         }
-        if let key = opticsKey(["lens", "correction"]) {
-            filter.setValue(edit.lensCorrection, forKey: key)
-        }
-        if let key = opticsKey(["chromatic", "aberration"]) {
-            // قد يكون المفتاح مفتاح تشغيل أو مقدارًا؛ نمرر مقدارًا
-            // إن احتوى الاسم amount وإلا قيمة منطقية
-            if key.lowercased().contains("amount") {
-                filter.setValue(edit.chromaticAberration / 100, forKey: key)
-            } else {
-                filter.setValue(edit.chromaticAberration > 0, forKey: key)
-            }
-        }
-
-        var usedRawStageNoise = false
-        if let keys = rawStageKeys(in: filter) {
-            // قيم مرحلة RAW مضبوطة 0...1 في واجهة Apple؛ نحوّل
-            // منزلقاتنا 0...100 إليها بتحفظ يحفظ التفاصيل.
-            filter.setValue(edit.noiseReduction / 100 * 0.9,
-                            forKey: keys.luminanceNoise)
-            filter.setValue(edit.colorNoiseReduction / 100 * 0.9,
-                            forKey: keys.colorNoise)
-            if let detailKey = keys.detail {
-                filter.setValue(edit.noiseDetail / 100, forKey: detailKey)
-            }
-            if let sharpnessKey = keys.sharpness {
-                filter.setValue(edit.sharpness / 100 * 0.8,
-                                forKey: sharpnessKey)
-            }
-            usedRawStageNoise = true
+        if filter.isSharpnessSupported {
+            filter.sharpnessAmount = Float(edit.sharpness / 100 * 0.8)
         }
 
         guard let decoded = filter.outputImage else {
@@ -398,10 +343,10 @@ enum RawEngine {
                 format: url.pathExtension.uppercased())
         }
         var image = ImageEditor.apply(
-            edit, to: decoded,
+            recipe, to: decoded,
             options: ImageEditor.ApplyOptions(
                 includeNoise: !usedRawStageNoise,
-                includeSharpness: !usedRawStageNoise))
+                includeSharpness: !filter.isSharpnessSupported))
 
         if let centerCropSize {
             let extent = image.extent

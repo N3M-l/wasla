@@ -442,10 +442,17 @@ enum ImageEditor {
         }
         // الإضاءات والظلال
         if e.highlights != 0 || e.shadows != 0 {
-            let f = CIFilter.highlightShadowAdjust()
+            // Signed, monotone curve. Both controls have headroom on either
+            // side of neutral, without requesting highlightAmount above 1.
+            let f = CIFilter.toneCurve()
             f.inputImage = image
-            f.highlightAmount = Float(1 + e.highlights / 200)
-            f.shadowAmount = Float(e.shadows / 100)
+            let shadows = min(1, max(-1, e.shadows / 100))
+            let lights = min(1, max(-1, e.highlights / 100))
+            f.point0 = .zero
+            f.point1 = CGPoint(x: 0.25, y: CGFloat(0.25 + shadows * 0.115))
+            f.point2 = CGPoint(x: 0.5, y: CGFloat(0.5 + (shadows + lights) * 0.032))
+            f.point3 = CGPoint(x: 0.75, y: CGFloat(0.75 + lights * 0.115))
+            f.point4 = CGPoint(x: 1, y: 1)
             image = f.outputImage ?? image
         }
         // التباين والتشبع

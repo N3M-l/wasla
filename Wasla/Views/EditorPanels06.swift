@@ -218,8 +218,7 @@ struct HSLPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44, maximum: 54), spacing: 0)], spacing: 0) {
                     ForEach(Self.channelColors, id: \.name) { channel in
                         Button { selected = channel.name } label: {
                             Circle().fill(channel.color)
@@ -236,7 +235,6 @@ struct HSLPanel: View {
                         .accessibilityAddTraits(selected == channel.name ? .isSelected : [])
                     }
                 }
-            }
             PanelSliderRow(
                 title: "درجة اللون",
                 value: Binding(get: { channelBinding.wrappedValue.hue },
@@ -321,6 +319,7 @@ struct GradingPanel: View {
                 title: "التوازن", value: $grading.balance,
                 range: -100...100, onEditingChanged: onEditingChanged)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("editor-grading")
     }
 

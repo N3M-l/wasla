@@ -34,7 +34,7 @@ jobs:
           curl -L --fail -o /tmp/NAFNet-SIDD-width32.pth https://huggingface.co/nyanko7/nafnet-models/resolve/08e8c701eb662688cccda3bf3074e90e902bcd3b/NAFNet-SIDD-width32.pth
           echo "89c70e808d1783b6c07911306e106aaf0d4f7f3da8c61078b99ff7f8929a26f4  /tmp/NAFNet-SIDD-width32.pth" | shasum -a 256 -c -
           python3 -m venv /tmp/nafvenv
-          /tmp/nafvenv/bin/pip install torch==2.8.0 coremltools==8.3.0
+          /tmp/nafvenv/bin/pip install torch==2.13.0 coremltools==8.3.0
           /tmp/nafvenv/bin/python Tools/convert_nafnet.py /tmp/NAFNet-SIDD-width32.pth Wasla/Resources/NAFNetDenoise.mlpackage
           test -f Wasla/Resources/NAFNetDenoise.mlpackage/Manifest.json
           test -f Wasla/Resources/NAFNetDenoise.mlpackage/Data/com.apple.CoreML/model.mlmodel
