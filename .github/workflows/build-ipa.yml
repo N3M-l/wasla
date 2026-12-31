@@ -33,12 +33,18 @@ jobs:
           curl -L --fail -o /tmp/NAFNet-SIDD-width32.pth https://huggingface.co/nyanko7/nafnet-models/resolve/08e8c701eb662688cccda3bf3074e90e902bcd3b/NAFNet-SIDD-width32.pth
           echo "89c70e808d1783b6c07911306e106aaf0d4f7f3da8c61078b99ff7f8929a26f4  /tmp/NAFNet-SIDD-width32.pth" | shasum -a 256 -c -
           python3 -m venv /tmp/nafvenv
-          /tmp/nafvenv/bin/pip install torch==2.5.1 coremltools==8.3.0
+          /tmp/nafvenv/bin/pip install torch==2.8.0 coremltools==8.3.0
           /tmp/nafvenv/bin/python Tools/convert_nafnet.py /tmp/NAFNet-SIDD-width32.pth Wasla/Resources/NAFNetDenoise.mlpackage
           test -f Wasla/Resources/NAFNetDenoise.mlpackage/Manifest.json
           test -f Wasla/Resources/NAFNetDenoise.mlpackage/Data/com.apple.CoreML/model.mlmodel
           test -f Wasla/Resources/NAFNetDenoise.mlpackage/Data/com.apple.CoreML/weights/weight.bin
 
+      - name: Check conversion dependencies
+        run: |
+          /tmp/nafvenv/bin/pip freeze > /tmp/conversion.txt
+          python3 -m venv /tmp/auditvenv
+          /tmp/auditvenv/bin/pip install pip-audit
+          /tmp/auditvenv/bin/pip-audit -r /tmp/conversion.txt --no-deps --disable-pip || touch /tmp/deps-failed
       - name: Public CC0 fixtures for tests only
         run: |
           mkdir -p WaslaTests/Fixtures
@@ -69,6 +75,7 @@ jobs:
             xcodebuild test -project Wasla.xcodeproj -scheme Wasla -resultBundlePath "$KIND.xcresult" -destination "platform=iOS Simulator,id=$SIM" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee -a build.log || failed=1
             xcrun xcresulttool export attachments --path "$KIND.xcresult" --output-path "shots/$KIND" || true
           done
+          if grep -Eq 'RAW_INPUT_MISSING|RAW_FALLBACK' build.log || test -f /tmp/deps-failed; then failed=1; fi
           exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()

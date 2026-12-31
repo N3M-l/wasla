@@ -82,6 +82,16 @@ enum UITestSeed {
             UIColor(hue: 0.33, saturation: 0.55,
                     brightness: 0.35 + hue * 0.25, alpha: 1).setFill()
             cg.fill(CGRect(origin: .zero, size: size))
+            if index == 1 {
+                for y in 0..<32 {
+                    for x in 0..<64 {
+                        let hue = CGFloat(x % 16) / 16
+                        let v = CGFloat((x * 11 + y * 17) % 31 + 1) / 32
+                        UIColor(hue: hue, saturation: 0.68, brightness: v, alpha: 1).setFill()
+                        cg.fill(CGRect(x: CGFloat(194 + x * 8), y: CGFloat(172 + y * 8), width: 8, height: 8))
+                    }
+                }
+            }
             UIColor(white: 1, alpha: 0.85).setStroke()
             cg.setLineWidth(6)
             cg.strokeEllipse(in: CGRect(x: 330, y: 180,

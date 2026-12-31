@@ -183,8 +183,7 @@ struct MatchView: View {
         // كل كتابة من المحرر.
         // آيباد: محرر كامل الشاشة بلوحته الجانبية (BRIEF-UI)،
         // لا ورقة صغيرة وسط المكتبة. آيفون: ورقة كبيرة كما هي.
-        .modifier(EditorPresentation(isCompact: isCompact,
-                                     item: $editingPhoto) { photo in
+        .modifier(EditorPresentation(item: $editingPhoto) { photo in
             EditorView(
                 photo: photo,
                 filmstrip: activeRecords.map { record in
@@ -2170,26 +2169,12 @@ struct StorageInfoView: View {
     }
 }
 
-/// عرض المحرر: كامل الشاشة على العرض العريض (آيباد) حتى تظهر
-/// اللوحة الجانبية والهيستوغرام والمصغرات بحجمها الكامل،
-/// وورقة كبيرة على الآيفون كما صُممت شاشته.
+// Keep the same presentation and editing session across rotations.
 private struct EditorPresentation<EditorContent: View>: ViewModifier {
-    let isCompact: Bool
     @Binding var item: PhotoItem?
     @ViewBuilder let editor: (PhotoItem) -> EditorContent
-
     func body(content: Content) -> some View {
-        if isCompact {
-            content.sheet(item: $item) { photo in
-                editor(photo)
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.hidden)
-            }
-        } else {
-            content.fullScreenCover(item: $item) { photo in
-                editor(photo)
-            }
-        }
+        content.fullScreenCover(item: $item) { photo in editor(photo) }
     }
 }
 

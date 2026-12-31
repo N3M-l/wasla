@@ -45,6 +45,9 @@ struct EditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    private func localizedEditor(_ key: String) -> String {
+        EditorLabels.localized(key, appSettings.language.locale)
+    }
     private var isCompact: Bool {
         horizontalSizeClass == .compact || verticalSizeClass == .compact
     }
@@ -53,6 +56,7 @@ struct EditorView: View {
     @State private var livePassActive = false
     @State private var dragSource: CGImage?
     #if DEBUG
+    @State private var lastLiveEdit: EditSettings?
     @State private var dragFrameCount = 0
     private static let recordingUITest = UITestSeed.isRequested
     #endif
@@ -519,7 +523,7 @@ struct EditorView: View {
                             in: RoundedRectangle(cornerRadius: 9))
                 .accessibilityLabel("جارٍ التصدير")
         } else {
-            WaslaPrimaryButton(title: "تصدير", icon: isCompact ? nil : "square.and.arrow.up",
+            WaslaPrimaryButton(title: appSettings.t("تصدير", "Export"), icon: isCompact ? nil : "square.and.arrow.up",
                                isDisabled: photo.previewData == nil
                                    && photo.originalURL == nil) {
                 exportCurrent()
@@ -987,7 +991,7 @@ struct EditorView: View {
             } label: {
                 VStack(spacing: 3) {
                     Image(systemName: "ellipsis").frame(height: 20)
-                    Text("المزيد").font(WaslaTheme.studio(11))
+                    Text(appSettings.t("المزيد", "More")).font(WaslaTheme.studio(11))
                 }
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .contentShape(Rectangle())
@@ -1008,7 +1012,7 @@ struct EditorView: View {
             VStack(spacing: 3) {
                 Image(systemName: item.icon)
                     .font(.system(size: 18, weight: .regular))
-                Text(item.rawValue)
+                Text(localizedEditor(item.rawValue))
                     .font(WaslaTheme.studio(11))
                     .lineLimit(1)
             }
@@ -1018,7 +1022,7 @@ struct EditorView: View {
         .buttonStyle(.plain)
         .foregroundStyle(isSelected ? WaslaTheme.accent
                                     : WaslaTheme.textSecondary)
-        .accessibilityLabel(item.rawValue)
+        .accessibilityLabel(localizedEditor(item.rawValue))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -1065,7 +1069,7 @@ struct EditorView: View {
             VStack(spacing: 4) {
                 Image(systemName: item.icon)
                     .font(.system(size: 19, weight: .regular))
-                Text(item.rawValue)
+                Text(localizedEditor(item.rawValue))
                     .font(WaslaTheme.studio(11))
                     .lineLimit(1)
             }
@@ -1077,7 +1081,7 @@ struct EditorView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(item.rawValue)
+        .accessibilityLabel(localizedEditor(item.rawValue))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -1189,7 +1193,7 @@ struct EditorView: View {
         VStack(spacing: 0) {
             if tool == .edit {
                 HStack {
-                    Text("التعديلات").font(.custom("IBMPlexSansArabic-SemiBold", size: 18, relativeTo: .headline))
+                    Text(appSettings.t("التعديلات", "Adjustments")).font(.custom("IBMPlexSansArabic-SemiBold", size: 18, relativeTo: .headline))
                     Spacer()
                     autoTab
                 }
@@ -1222,9 +1226,9 @@ struct EditorView: View {
 
     private func studioHeading(_ item: Section, shortcut: Section) -> some View {
         HStack(spacing: 8) {
-            Label(item.rawValue, systemImage: item.icon).font(WaslaTheme.studio(15))
+            Label(localizedEditor(item.rawValue), systemImage: item.icon).font(WaslaTheme.studio(15))
             Spacer()
-            Button(shortcut == .curve ? "المنحنى" : "مزج الألوان") {
+            Button(localizedEditor(shortcut == .curve ? "المنحنى" : "مزج الألوان")) {
                 section = shortcut
                 selectedControlID = shortcut == .color ? "hsl" : "curve"
             }
@@ -1371,7 +1375,7 @@ struct EditorView: View {
             VStack(spacing: 3) {
                 Image(systemName: "wand.and.stars")
                     .font(.system(size: 18))
-                Text("تلقائي")
+                Text(appSettings.t("تلقائي", "Auto"))
                     .font(.caption2)
                     .lineLimit(1)
             }
@@ -1396,7 +1400,7 @@ struct EditorView: View {
         } label: {
             HStack(spacing: 4) {
                 if selected && isCompact { Image(systemName: item.icon).font(.caption) }
-                Text(item.rawValue)
+                Text(localizedEditor(item.rawValue))
                     .font(WaslaTheme.studio(13))
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
@@ -1409,7 +1413,7 @@ struct EditorView: View {
         .buttonStyle(.plain)
         .foregroundStyle(selected ? WaslaTheme.accent : WaslaTheme.textSecondary)
         .accessibilityIdentifier("editor-section-\(item.key)")
-        .accessibilityLabel(item.rawValue)
+        .accessibilityLabel(localizedEditor(item.rawValue))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -1482,7 +1486,7 @@ struct EditorView: View {
                                 selectedControlID = tab.id
                             } label: {
                                 VStack(spacing: 5) {
-                                    Text(tab.id == "temperature" ? "توازن اللون" : tab.title)
+                                    Text(localizedEditor(tab.id == "temperature" ? "توازن اللون" : tab.title))
                                         .font(.subheadline.weight(
                                             isSelected ? .semibold
                                                        : .regular))
@@ -1493,7 +1497,7 @@ struct EditorView: View {
                                               : Color.clear)
                                         .frame(height: 2)
                                 }
-                                .frame(minHeight: 44)
+                                .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -1502,7 +1506,7 @@ struct EditorView: View {
                                              : WaslaTheme.textSecondary)
                             .accessibilityIdentifier(
                                 "editor-subtab-\(tab.id)")
-                            .accessibilityLabel(tab.title)
+                            .accessibilityLabel(localizedEditor(tab.title))
                             .accessibilityAddTraits(
                                 isSelected ? .isSelected : [])
                         }
@@ -1662,6 +1666,7 @@ struct EditorView: View {
         if editing == isSliderDragging { return }
         if editing {
     #if DEBUG
+            lastLiveEdit = nil
             dragFrameCount = 0
     #endif
             isSliderDragging = true
@@ -2412,7 +2417,7 @@ struct EditorView: View {
                     let estimate = fallbackISO == nil
                         ? NoiseEstimator.estimate(data: previewData)
                         : nil
-                    let fast = ThumbnailImageCache.decode(data: sourceData ?? previewData, maxPixel: 900)?.cgImage
+                    let fast = ThumbnailImageCache.decode(data: sourceData ?? previewData, maxPixel: 512)?.cgImage
                     return (image, sourceData, estimate, fast)
                 }.value
                 guard photo.id == photoID else { return }
@@ -2475,7 +2480,7 @@ struct EditorView: View {
             }
             if dragSource == nil {
                 let source = await Task.detached(priority: .userInitiated) {
-                    ThumbnailImageCache.decode(data: data, maxPixel: 900)?.cgImage
+                    ThumbnailImageCache.decode(data: data, maxPixel: 512)?.cgImage
                 }.value
                 guard !Task.isCancelled, renderGeneration == generation, photo.id == id else { return }
                 dragSource = source
@@ -2486,16 +2491,16 @@ struct EditorView: View {
                 let work = Task.detached(priority: .userInitiated) { () -> (UIImage?, HistogramData) in
                     guard !Task.isCancelled, let frame = ImageEditor.renderInteractive(source, edit: edit)
                     else { return (nil, HistogramData()) }
-                    return (frame, Self.histogram(from: frame))
+                    return (frame, HistogramData())
                 }
                 renderWorkTask = work
                 let result = await work.value
                 guard !Task.isCancelled, generation == renderGeneration, photo.id == id,
                       isSliderDragging, let frame = result.0 else { return }
-                rendered = frame
-                histogram = result.1
+                rendered = frame // Refresh the histogram with the full render on release.
     #if DEBUG
-                if Self.recordingUITest {
+                if Self.recordingUITest && lastLiveEdit != edit {
+                    lastLiveEdit = edit
                     dragFrameCount += 1
                     if dragFrameCount == 2 { print("Wasla UI: two live frames committed during touch") }
                 }

@@ -5,7 +5,28 @@ import SwiftUI
 /// للمفعّل، منزلقات بقيم رقمية وإعادة ضبط بالضغط المزدوج.
 
 /// صف منزلق مستقل للوحات 06 بنفس شكل منزلقات المحرر.
+enum EditorLabels {
+    private static let english = [
+        "تعديل":"Edit","قص":"Crop","أقنعة":"Masks","أنماط":"Presets","تقييم":"Rate",
+        "الإضاءة":"Light","اللون":"Color","المنحنى":"Curve","التأثيرات":"Effects",
+        "التفاصيل":"Detail","إزالة النويز":"Noise","البصريات":"Optics",
+        "التعريض":"Exposure","التباين":"Contrast","الإضاءات":"Highlights","الظلال":"Shadows",
+        "الأبيض":"Whites","الأسود":"Blacks","الحرارة":"Temp","الصبغة":"Tint",
+        "الحيوية":"Vibrance","التشبع":"Saturation","مزج الألوان":"Mixer","تدرج الألوان":"Grading",
+        "توازن اللون":"White balance","الملمس":"Texture","الوضوح":"Clarity","إزالة الضباب":"Dehaze",
+        "تظليل الحواف":"Vignette","الحدة":"Sharpen","حفظ التفاصيل":"Detail",
+        "نويز الإضاءة":"Luminance","نويز اللون":"Color","ضوضاء الإضاءة":"Luminance",
+        "ضوضاء اللون":"Color","درجة اللون":"Hue","السطوع":"Luminance","القوة":"Strength",
+        "التوازن":"Balance","الاستقامة":"Straighten","الوسط":"Midtones"
+    ]
+    static func localized(_ key: String, _ locale: Locale) -> String {
+        locale.language.languageCode?.identifier == "en" ? english[key] ?? key : key
+    }
+}
+
 struct PanelSliderRow: View {
+    @Environment(\.locale) private var locale
+    private var caption: String { EditorLabels.localized(title, locale) }
     let title: String
     @Binding var value: Double
     let range: ClosedRange<Double>
@@ -16,7 +37,7 @@ struct PanelSliderRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(title)
+            Text(caption)
                 .font(WaslaTheme.studio(14))
                 .lineLimit(1).minimumScaleFactor(0.72)
                 .frame(width: 78, alignment: .leading)
@@ -26,7 +47,7 @@ struct PanelSliderRow: View {
                 .accessibilityHint("اضغط مرتين لإعادة الضبط")
                 .accessibilityAction(named: Text("إعادة الضبط")) { reset() }
             EditorSlider(value: $value, range: range, gradient: gradient,
-                         accessibilityLabel: title,
+                         accessibilityLabel: caption,
                          accessibilityValue: format(value),
                          onEditingChanged: onEditingChanged)
                 .frame(maxWidth: .infinity)

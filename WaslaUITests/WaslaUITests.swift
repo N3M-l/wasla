@@ -760,6 +760,13 @@ extension WaslaUITests {
                 for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
                     XCUIDevice.shared.orientation = orientation
                     let tag = "gate-\(lang)-\(mode)-\(orientation.rawValue)"
+                    let area = app.descendants(matching: .any)["editor-image-area"].firstMatch
+                    let rotated = NSPredicate { _, _ in
+                        (app.frame.width > app.frame.height) == (orientation == .landscapeLeft)
+                    }
+                    let settled = XCTNSPredicateExpectation(predicate: rotated, object: app)
+                    XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 6), .completed, tag)
+                    XCTAssertTrue(area.exists)
                     let light = app.buttons["editor-section-light"].firstMatch
                     XCTAssertTrue(light.waitForExistence(timeout: 4))
                     light.tap()
@@ -768,18 +775,20 @@ extension WaslaUITests {
                     XCTAssertTrue(slider.isHittable)
                     XCTAssertGreaterThanOrEqual(slider.frame.height, 44)
                     XCTAssertGreaterThanOrEqual(slider.frame.width, 44)
+                    XCTAssertEqual(slider.label, lang == "ar" ? "التعريض" : "Exposure", tag)
                     let before = try canvasPixels(app)
                     let value = slider.value as? String
-                    let end: CGFloat = orientation == .portrait ? 0.77 : 0.30
+                    let end: CGFloat = orientation == .portrait ? 0.77 : 0.18
                     slider.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
                         .press(forDuration: 0.15, thenDragTo: slider.coordinate(
                             withNormalizedOffset: CGVector(dx: end, dy: 0.5)),
                             withVelocity: XCUIGestureVelocity(rawValue: 55), thenHoldForDuration: 0.6)
                     XCTAssertNotEqual(slider.value as? String, value)
-                    XCTAssertTrue(app.descendants(matching: .any)["editor-live-frames-ready"].firstMatch.waitForExistence(timeout: 4))
+                    attachScreenshot(of: app, name: tag + "-after-drag")
+                    XCTAssertTrue(app.descendants(matching: .any)["editor-live-frames-ready"].firstMatch.waitForExistence(timeout: 4), tag)
                     let after = try canvasPixels(app)
                     XCTAssertTrue(before != after, "No change to center pixels \(tag)")
-                    attachScreenshot(of: app, name: tag + "-light")
+
                     app.buttons["editor-section-color"].firstMatch.tap()
                     app.buttons["editor-subtab-hsl"].firstMatch.tap()
                     let orange = app.buttons["editor-hsl-channel-orange"].firstMatch
@@ -793,5 +802,63 @@ extension WaslaUITests {
                 XCUIDevice.shared.orientation = .portrait
             }
         }
+    }
+
+    func testStudioSliderDrags() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo", "-wasla.language", "en", "-wasla.appearance", "dark"]
+        app.launch()
+        defer { app.terminate() }
+        let cell = app.buttons["match-photo-SEED0002.jpg"].firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 15))
+        cell.tap()
+        XCTAssertTrue(app.buttons["editor-back"].firstMatch.waitForExistence(timeout: 12))
+        func choose(_ id: String) {
+            let button = app.buttons[id].firstMatch
+            XCTAssertTrue(scrollUntilHittable(app, button), id)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44, id)
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44, id)
+            button.tap()
+        }
+        func drag(_ label: String, _ tag: String) throws {
+            let slider = app.sliders.matching(NSPredicate(format: "label == %@", label)).firstMatch
+            XCTAssertTrue(slider.waitForExistence(timeout: 4), tag)
+            let panel = app.scrollViews.containing(.slider, identifier: "editor-slider").firstMatch
+            for _ in 0..<6 {
+                if safelyHittable(app, slider) && (!panel.exists || panel.frame.insetBy(dx: -1, dy: -1).contains(slider.frame)) { break }
+                guard panel.exists else { break }
+                let up = slider.frame.midY > panel.frame.midY
+                panel.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: up ? 0.80 : 0.20))
+                    .press(forDuration: 0.05, thenDragTo: panel.coordinate(withNormalizedOffset:
+                        CGVector(dx: 0.08, dy: up ? 0.31 : 0.69)), withVelocity: .slow, thenHoldForDuration: 0.15)
+            }
+            XCTAssertTrue(safelyHittable(app, slider), tag)
+            XCTAssertGreaterThanOrEqual(slider.frame.height, 44, tag)
+            XCTAssertGreaterThanOrEqual(slider.frame.width, 44, tag)
+            let old = try XCTUnwrap(slider.value as? String)
+            let pixels = try canvasPixels(app)
+            slider.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: 0.50))
+                .press(forDuration: 0.12, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: 0.50)),
+                       withVelocity: XCUIGestureVelocity(rawValue: 70), thenHoldForDuration: 0.55)
+            attachScreenshot(of: app, name: "studio-" + tag)
+            XCTAssertNotEqual(old, slider.value as? String, tag)
+            XCTAssertTrue(app.descendants(matching: .any)["editor-live-frames-ready"].firstMatch.waitForExistence(timeout: 3), tag)
+            let after = try canvasPixels(app)
+            XCTAssertTrue(pixels != after, tag)
+        }
+        for (key, labels) in [("light", ["Exposure","Contrast","Highlights","Shadows","Whites","Blacks"]),
+                              ("color", ["Temp","Tint","Vibrance","Saturation"]),
+                              ("effects", ["Texture","Clarity","Dehaze","Vignette"])] {
+            choose("editor-section-" + key)
+            for label in labels { try drag(label, key + "-" + label) }
+        }
+        choose("editor-section-detail")
+        try drag("Sharpen", "sharpness")
+        choose("editor-section-noise")
+        try drag("Luminance", "noise-luminance")
+        choose("editor-subtab-noise-color")
+        try drag("Color", "noise-color")
+        choose("editor-subtab-noise-detail")
+        try drag("Detail", "noise-detail")
     }
 }
