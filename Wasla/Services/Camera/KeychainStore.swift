@@ -14,8 +14,7 @@ struct KeychainSecretStore: SecretStore {
     private let service = "com.numan.wasla.camera"
 
     func save(secret: String, account: String) throws {
-        delete(account: account)
-        guard !secret.isEmpty else { return }
+        guard !secret.isEmpty else { delete(account: account); return }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -23,7 +22,15 @@ struct KeychainSecretStore: SecretStore {
             kSecValueData as String: Data(secret.utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
-        let status = SecItemAdd(query as CFDictionary, nil)
+        var status = SecItemAdd(query as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            let match: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service, kSecAttrAccount as String: account
+            ]
+            let update: [String: Any] = [kSecValueData as String: Data(secret.utf8)]
+            status = SecItemUpdate(match as CFDictionary, update as CFDictionary)
+        }
         guard status == errSecSuccess else {
             throw CameraEngineError.protocolError(
                 "تعذّر حفظ كلمة المرور في Keychain (رمز \(status))")
@@ -55,6 +62,7 @@ struct KeychainSecretStore: SecretStore {
 }
 
 /// مخزن ذاكرة للاختبارات فقط — لا يُستخدم في التطبيق.
+#if DEBUG
 final class InMemorySecretStore: SecretStore, @unchecked Sendable {
     private var values: [String: String] = [:]
     private let lock = NSLock()
@@ -75,3 +83,5 @@ final class InMemorySecretStore: SecretStore, @unchecked Sendable {
         values.removeValue(forKey: account)
     }
 }
+
+#endif

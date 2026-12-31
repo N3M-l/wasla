@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 final class WaslaUITests: XCTestCase {
 
@@ -498,6 +499,7 @@ extension WaslaUITests {
                        "إطار المنزلق يجب أن يكون ارتفاع المسار "
                        + "44 (الفعلي: \(slider.frame))")
         let valueBefore = slider.value as? String ?? ""
+        let canvasBefore = try? canvasPixels(app)
         // سحب بإصبع من نقطة بعيدة عن المقبض (المقبض عند
         // المنتصف لقيمة صفر) على المسار نفسه إلى قرب
         // الطرف: لمس أي نقطة بصف السلايدر يحرّكه، لا
@@ -531,6 +533,8 @@ extension WaslaUITests {
         // Only frames committed by the live renderer before touch-up count.
         let live = app.descendants(matching: .any)["editor-live-frames-ready"].firstMatch
         XCTAssertTrue(live.waitForExistence(timeout: 3), "يجب رسم أكثر من معاينة أثناء السحب قبل رفع الإصبع")
+        let canvasAfter = try? canvasPixels(app)
+        XCTAssertTrue(canvasBefore != nil && canvasAfter != nil && canvasBefore != canvasAfter)
         attachScreenshot(of: app, name: "08b2-editor-slider-dragged")
         if app.frame.width >= 700 {
             XCUIDevice.shared.orientation = .landscapeLeft
@@ -727,5 +731,67 @@ extension WaslaUITests {
         app.buttons["section-match"].firstMatch.tap()
         XCTAssertTrue(photo.waitForExistence(timeout: 10),
                       "جلسة الصور يجب أن تبقى بعد إعادة الإطلاق")
+    }
+}
+
+extension WaslaUITests {
+    // Compare actual canvas pixels, excluding the badges and the histogram.
+    private func canvasPixels(_ app: XCUIApplication) throws -> Data {
+        let area = app.descendants(matching: .any)["editor-image-area"].firstMatch
+        let image = try XCTUnwrap(area.screenshot().image.cgImage)
+        let rect = CGRect(x: CGFloat(image.width) * 0.25, y: CGFloat(image.height) * 0.30,
+                          width: CGFloat(image.width) * 0.5, height: CGFloat(image.height) * 0.4)
+        let core = try XCTUnwrap(image.cropping(to: rect.integral))
+        return try XCTUnwrap(UIImage(cgImage: core).pngData())
+    }
+
+    func testExposureAndMixerMatrix() throws {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for lang in ["ar", "en"] {
+            for mode in ["dark", "light"] {
+                let app = XCUIApplication()
+                app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo", "-wasla.language", lang,
+                                       "-wasla.appearance", mode]
+                app.launch()
+                let cell = app.buttons["match-photo-SEED0002.jpg"].firstMatch
+                XCTAssertTrue(cell.waitForExistence(timeout: 15))
+                cell.tap()
+                XCTAssertTrue(app.buttons["editor-back"].firstMatch.waitForExistence(timeout: 12))
+                for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+                    XCUIDevice.shared.orientation = orientation
+                    let tag = "gate-\(lang)-\(mode)-\(orientation.rawValue)"
+                    let light = app.buttons["editor-section-light"].firstMatch
+                    XCTAssertTrue(light.waitForExistence(timeout: 4))
+                    light.tap()
+                    let slider = app.sliders["editor-slider"].firstMatch
+                    XCTAssertTrue(slider.waitForExistence(timeout: 5))
+                    XCTAssertTrue(slider.isHittable)
+                    XCTAssertGreaterThanOrEqual(slider.frame.height, 44)
+                    XCTAssertGreaterThanOrEqual(slider.frame.width, 44)
+                    let before = try canvasPixels(app)
+                    let value = slider.value as? String
+                    let end: CGFloat = orientation == .portrait ? 0.77 : 0.30
+                    slider.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
+                        .press(forDuration: 0.15, thenDragTo: slider.coordinate(
+                            withNormalizedOffset: CGVector(dx: end, dy: 0.5)),
+                            withVelocity: XCUIGestureVelocity(rawValue: 55), thenHoldForDuration: 0.6)
+                    XCTAssertNotEqual(slider.value as? String, value)
+                    XCTAssertTrue(app.descendants(matching: .any)["editor-live-frames-ready"].firstMatch.waitForExistence(timeout: 4))
+                    let after = try canvasPixels(app)
+                    XCTAssertTrue(before != after, "No change to center pixels \(tag)")
+                    attachScreenshot(of: app, name: tag + "-light")
+                    app.buttons["editor-section-color"].firstMatch.tap()
+                    app.buttons["editor-subtab-hsl"].firstMatch.tap()
+                    let orange = app.buttons["editor-hsl-channel-orange"].firstMatch
+                    XCTAssertTrue(orange.waitForExistence(timeout: 5))
+                    orange.tap()
+                    XCTAssertTrue(orange.isSelected)
+                    attachScreenshot(of: app, name: tag + "-mixer")
+                }
+                app.buttons["editor-back"].firstMatch.tap()
+                app.terminate()
+                XCUIDevice.shared.orientation = .portrait
+            }
+        }
     }
 }

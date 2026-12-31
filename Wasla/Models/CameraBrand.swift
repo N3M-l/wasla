@@ -25,7 +25,6 @@ enum CameraConnectionMethod: String, CaseIterable, Identifiable {
     case usb = "USB"
     case ethernet = "شبكة سلكية"
     case ftp = "FTP/FTPS"
-    case bluetooth = "Bluetooth (اقتران فقط)"
     case vendorAPI = "واجهة الشركة الرسمية"
     case unifiedEngine = "محرك موحد متعدد الماركات"
 
@@ -53,7 +52,7 @@ enum CameraBrandCatalog {
         CameraBrand(
             id: "canon",
             displayName: "Canon — كانون",
-            connectionMethods: [.wifiPTPIP, .usb, .ethernet, .ftp, .bluetooth, .vendorAPI, .unifiedEngine],
+            connectionMethods: [.wifiPTPIP, .usb, .ethernet, .ftp, .vendorAPI, .unifiedEngine],
             vendorInterfaceNote: "Canon CCAPI للموديلات الحديثة، ويحتاج اعتماد مطوّر من كانون؛ الأجسام الأقدم عبر PTP/IP أو USB",
             rawExtensions: ["CR2", "CR3"],
             status: .planned
@@ -61,7 +60,7 @@ enum CameraBrandCatalog {
         CameraBrand(
             id: "nikon",
             displayName: "Nikon — نيكون",
-            connectionMethods: [.wifiPTPIP, .usb, .ethernet, .ftp, .bluetooth, .unifiedEngine],
+            connectionMethods: [.wifiPTPIP, .usb, .ethernet, .ftp, .unifiedEngine],
             vendorInterfaceNote: "لا واجهة مطوّر عامة مكافئة؛ المسار العملي PTP/IP وUSB وFTP أو محرك موحد",
             rawExtensions: ["NEF", "NRW"],
             status: .planned
@@ -69,7 +68,7 @@ enum CameraBrandCatalog {
         CameraBrand(
             id: "sony",
             displayName: "Sony — سوني",
-            connectionMethods: [.wifiPTPIP, .usb, .ethernet, .ftp, .bluetooth, .vendorAPI, .unifiedEngine],
+            connectionMethods: [.wifiPTPIP, .usb, .ethernet, .ftp, .vendorAPI, .unifiedEngine],
             vendorInterfaceNote: "Sony Camera Remote SDK للموديلات المدعومة منه، بشروط ترخيص سوني؛ وإلا PTP/IP أو محرك موحد",
             rawExtensions: ["ARW"],
             status: .planned
@@ -101,7 +100,7 @@ enum CameraBrandCatalog {
         CameraBrand(
             id: "leica",
             displayName: "Leica — لايكا",
-            connectionMethods: [.wifiPTPIP, .usb, .bluetooth, .unifiedEngine],
+            connectionMethods: [.wifiPTPIP, .usb, .unifiedEngine],
             vendorInterfaceNote: "لا واجهة مطوّر عامة مكافئة؛ المسار العملي PTP/IP وUSB أو محرك موحد",
             rawExtensions: ["DNG"],
             status: .planned

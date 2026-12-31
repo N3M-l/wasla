@@ -983,11 +983,13 @@ struct MatchView: View {
     // MARK: - الجلسات
 
     private func ensureSession() {
+        #if DEBUG
         if let seeded = UITestSeed.seedIfRequested(
             modelContext: modelContext, sessions: sessions) {
             lastSessionID = seeded.uuidString
             return
         }
+        #endif
         if sessions.isEmpty {
             let session = SessionRecord(name: SessionLogic.uniqueSessionName(base: "جلسة", existing: []))
             modelContext.insert(session)

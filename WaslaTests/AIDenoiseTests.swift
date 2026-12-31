@@ -14,7 +14,9 @@ final class AIDenoiseTests: XCTestCase {
                        [0, 512])
         // آخر بلاطة تنتهي عند الطول تمامًا بلا فجوة
         let origins = AIDenoiseEngine.tileOrigins(length: 5472)
-        XCTAssertEqual(origins.last, 5472 - 512)
+        XCTAssertEqual(origins.last, 5120)
+        XCTAssertTrue(origins.allSatisfy { $0 % 32 == 0 })
+        XCTAssertGreaterThanOrEqual((origins.last ?? 0) + 512, 5472)
         for (a, b) in zip(origins, origins.dropFirst()) {
             XCTAssertLessThanOrEqual(b - a, 512)
         }

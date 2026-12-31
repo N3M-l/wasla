@@ -3,7 +3,10 @@
 <plist version="1.0">
 <dict>
 	<key>UIAppFonts</key>
-	<array><string>IBMPlexSansArabic-Medium.ttf</string></array>
+	<array>
+		<string>IBMPlexSansArabic-Medium.ttf</string>
+		<string>IBMPlexSansArabic-SemiBold.ttf</string>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -25,7 +28,7 @@
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
-		<true/>
+		<false/>
 		<key>UISceneConfigurations</key>
 		<dict/>
 	</dict>
@@ -33,6 +36,10 @@
 	<dict>
 		<key>UIColorName</key>
 		<string>LaunchBackground</string>
+		<key>UIImageName</key>
+		<string>LaunchMark</string>
+		<key>UIImageRespectsSafeAreaInsets</key>
+		<true/>
 	</dict>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
@@ -41,37 +48,28 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>CFBundleDisplayName</key>
 	<string>وَصلة</string>
-	<key>NSCameraUsageDescription</key>
-	<string>يستخدم التطبيق كاميرا الجهاز للفوتوبوث والمعاينة عند اختيارك.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>يستورد التطبيق صورك وملفات RAW التي تختارها للتعديل والفرز.</string>
+	<string>لاختيار الصور وإدارة ألبوم التسليم المحلي الذي تحدده.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>يحفظ التطبيق الصور المعدّلة بكامل جودتها في مكتبة الصور.</string>
+	<string>لحفظ الصور المصدّرة في مكتبة الصور.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>يتصل التطبيق بكاميرتك عبر الشبكة المحلية للبث المباشر والنقل والتحكم.</string>
+	<string>لاكتشاف الكاميرات ونقل الصور عبر شبكتك المحلية.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_ptp._tcp</string>
 		<string>_canon._tcp</string>
-		<string>_http._tcp</string>
 		<string>_ftp._tcp</string>
 		<string>_ftps._tcp</string>
 	</array>
-	<key>UIFileSharingEnabled</key>
-	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>CFBundleDocumentTypes</key>
@@ -95,11 +93,18 @@
 		</dict>
 	</array>
 	<key>UIRequiresFullScreen</key>
-	<false/>
+	<true/>
 	<key>CFBundleLocalizations</key>
 	<array>
 		<string>ar</string>
 		<string>en</string>
 	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>

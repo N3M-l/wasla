@@ -52,8 +52,10 @@ struct EditorView: View {
     @State private var showFilmstrip = false
     @State private var livePassActive = false
     @State private var dragSource: CGImage?
+    #if DEBUG
     @State private var dragFrameCount = 0
     private static let recordingUITest = UITestSeed.isRequested
+    #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var rendered: UIImage?
@@ -420,8 +422,10 @@ struct EditorView: View {
                 Text(photo.fileName)
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1).truncationMode(.middle)
+    #if DEBUG
                     .accessibilityIdentifier(Self.recordingUITest && dragFrameCount >= 2
                         ? "editor-live-frames-ready" : "editor-file-name")
+    #endif
                     .environment(\.layoutDirection, .leftToRight)
                 if let currentIndex, !filmstripItems.isEmpty {
                     Text("\(currentIndex + 1) / \(filmstripItems.count)")
@@ -1185,7 +1189,7 @@ struct EditorView: View {
         VStack(spacing: 0) {
             if tool == .edit {
                 HStack {
-                    Text("التعديلات").font(WaslaTheme.studio(18))
+                    Text("التعديلات").font(.custom("IBMPlexSansArabic-SemiBold", size: 18, relativeTo: .headline))
                     Spacer()
                     autoTab
                 }
@@ -1657,7 +1661,9 @@ struct EditorView: View {
         // معًا: بداية واحدة ونهاية واحدة فقط للقطة التراجع.
         if editing == isSliderDragging { return }
         if editing {
+    #if DEBUG
             dragFrameCount = 0
+    #endif
             isSliderDragging = true
             dragStart = currentSnapshot
         } else {
@@ -2488,10 +2494,12 @@ struct EditorView: View {
                       isSliderDragging, let frame = result.0 else { return }
                 rendered = frame
                 histogram = result.1
+    #if DEBUG
                 if Self.recordingUITest {
                     dragFrameCount += 1
                     if dragFrameCount == 2 { print("Wasla UI: two live frames committed during touch") }
                 }
+    #endif
                 if photo.edit == edit { return }
             }
         }

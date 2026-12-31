@@ -407,8 +407,6 @@ struct CameraView: View {
 
     private var limitsSection: some View {
         Section("حدود صريحة") {
-            Text("Bluetooth وحده لا ينقل ملفات RAW؛ هو للاقتران والتحكم الخفيف ببروتوكولات خاصة بكل شركة، فلا يُعرض هنا كطريقة نقل.")
-                .font(.callout).foregroundStyle(.secondary)
             Text("FTPS المنفذ هو الضمني المشفر من أول اتصال. FTPS الصريح (AUTH TLS) غير منفذ لقيود واجهة شبكة iOS، وFTP العادي غير مشفر ويُحذَّر منه قبل الاستخدام.")
                 .font(.callout).foregroundStyle(.secondary)
             Text("واجهات الشركات الرسمية (Canon CCAPI وSony Camera Remote) تحتاج اعتمادًا وترخيصًا من الشركتين ولم تُدمج بعد؛ المسار الحالي بروتوكولات قياسية مفتوحة.")

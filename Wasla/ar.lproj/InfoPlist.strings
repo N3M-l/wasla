@@ -1,0 +1,3 @@
+"NSLocalNetworkUsageDescription" = "لاكتشاف الكاميرات ونقل الصور عبر شبكتك المحلية.";
+"NSPhotoLibraryUsageDescription" = "لاختيار الصور وإدارة ألبوم التسليم المحلي الذي تحدده.";
+"NSPhotoLibraryAddUsageDescription" = "لحفظ الصور المصدّرة في مكتبة الصور.";

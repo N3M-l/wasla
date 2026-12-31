@@ -61,8 +61,8 @@ struct SettingsView: View {
                                                       "Undo / redo in editor"))
                 }
                 Section(settings.t("الخصوصية", "Privacy")) {
-                    Text(settings.t("الصور والجلسات محلية على جهازك. لا رفع سحابي ولا تتبع. كلمات مرور الكاميرات في Keychain.",
-                                    "Photos and sessions stay on your device. No cloud upload, no tracking. Camera passwords live in Keychain."))
+                    Text(settings.t("الصور والجلسات محلية على جهازك. لا رفع سحابي ولا تتبع. كلمات مرور الكاميرات محفوظة في Keychain على هذا الجهاز. إذا تغيّر فريق توقيع التطبيق فقد تحتاج لإدخالها من جديد. لا ترسل كلمة المرور لأحد.",
+                                    "Photos and sessions stay on your device. No cloud upload, no tracking. Camera passwords stay in Keychain on this device. After a signing team change you may need to enter them again. Never share your password."))
                         .font(.caption)
                         .foregroundStyle(WaslaTheme.textSecondary)
                 }

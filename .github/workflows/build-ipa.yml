@@ -1,17 +1,17 @@
-name: Build unsigned IPA
+name: Wasla internal validation (no distribution)
 
 on:
   workflow_dispatch:
   push:
-    branches: [main, dev]
+    branches: [qa/wasla-15]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
 
@@ -39,97 +39,40 @@ jobs:
           test -f Wasla/Resources/NAFNetDenoise.mlpackage/Data/com.apple.CoreML/model.mlmodel
           test -f Wasla/Resources/NAFNetDenoise.mlpackage/Data/com.apple.CoreML/weights/weight.bin
 
+      - name: Public CC0 fixtures for tests only
+        run: |
+          mkdir -p WaslaTests/Fixtures
+          python3 Tools/raw_fixtures.py || echo "RAW_FIXTURES_UNAVAILABLE"
       - name: Install XcodeGen and generate project
         run: |
           set -o pipefail
           { which xcodegen || brew install xcodegen; xcodegen generate; ls -la; } 2>&1 | tee build.log
 
-      - name: Run tests (unit + UI on iPad and iPhone simulators)
+      - name: Compile and inspect unsigned Release, do not distribute
         run: |
-          set -o pipefail
+          set -eo pipefail
+          xcodebuild -project Wasla.xcodeproj -scheme Wasla -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee -a build.log
+          APP="$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name Wasla.app | head -1)"
+          test -n "$APP"
+          xcrun swift Tools/qa_icons.swift "$APP"/AppIcon*.png
+          python3 Tools/qa_bundle.py "$APP"
+          otool -L "$APP/Wasla"
+          if codesign -d --entitlements :- "$APP" 2>/dev/null | grep -Eq 'aps-environment|icloud|application-groups'; then exit 1; fi
+      - name: Native simulator tests
+        if: always()
+        run: |
+          set -eo pipefail
+          failed=0
           for KIND in iPad iPhone; do
             SIM=$(xcrun simctl list devices available | grep -E "$KIND" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
             echo "Simulator ($KIND): $SIM"
-            rm -rf "TestResults-$KIND.xcresult"
-          xcodebuild test -project Wasla.xcodeproj -scheme Wasla -resultBundlePath "TestResults-$KIND.xcresult" \
-              -destination "platform=iOS Simulator,id=$SIM" \
-              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-              2>&1 | tee -a build.log
+            xcodebuild test -project Wasla.xcodeproj -scheme Wasla -resultBundlePath "$KIND.xcresult" -destination "platform=iOS Simulator,id=$SIM" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee -a build.log || failed=1
+            xcrun xcresulttool export attachments --path "$KIND.xcresult" --output-path "shots/$KIND" || true
           done
-
-      - name: Build (unsigned)
-        id: build
-        run: |
-          set -o pipefail
-          xcodebuild \
-            -project Wasla.xcodeproj \
-            -scheme Wasla \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build/DerivedData \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tee -a build.log
-
-      - name: Package IPA
-        if: success()
-        run: |
-          APP=$(find build/DerivedData -name "Wasla.app" -path "*Release-iphoneos*" | head -1)
-          echo "App: $APP"
-          test -n "$APP"
-          rm -rf Payload Wasla-unsigned.ipa
-          mkdir Payload
-          cp -R "$APP" Payload/
-          test -d Payload/Wasla.app/NAFNetDenoise.mlmodelc
-          zip -qry Wasla-unsigned.ipa Payload
-          ls -lh Wasla-unsigned.ipa
-          shasum -a 256 Wasla-unsigned.ipa
-
-      - name: Upload IPA artifact
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Wasla-unsigned-ipa
-          path: Wasla-unsigned.ipa
-
-      - name: Publish result to ipa-artifact branch
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
         if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          rm -rf /tmp/out && mkdir -p /tmp/out/ipa-chunks
-          if [ -f Wasla-unsigned.ipa ]; then
-            echo success > /tmp/out/status.txt
-            shasum -a 256 Wasla-unsigned.ipa > /tmp/out/sha256.txt
-            wc -c < Wasla-unsigned.ipa > /tmp/out/size.txt
-            base64 -i Wasla-unsigned.ipa | tr -d '\n' > /tmp/out/ipa.b64
-            split -b 400000 /tmp/out/ipa.b64 /tmp/out/ipa-chunks/part-
-            rm /tmp/out/ipa.b64
-            ls /tmp/out/ipa-chunks | wc -l > /tmp/out/chunks.txt
-          else
-            echo failure > /tmp/out/status.txt
-          fi
-          tail -c 300000 build.log > /tmp/out/build-log.txt 2>/dev/null || echo "no log" > /tmp/out/build-log.txt
-          mkdir -p /tmp/out/screenshots
-          for KIND in iPad iPhone; do
-            if [ -d "TestResults-$KIND.xcresult" ]; then
-              xcrun xcresulttool export attachments \
-                --path "TestResults-$KIND.xcresult" \
-                --output-path "/tmp/att-$KIND" || true
-              for f in /tmp/att-$KIND/*.png; do
-                [ -f "$f" ] || continue
-                base64 -i "$f" | tr -d '\n' \
-                  > "/tmp/out/screenshots/$KIND-$(basename "$f").b64"
-              done
-              cp /tmp/att-$KIND/manifest.json \
-                "/tmp/out/screenshots/$KIND-manifest.json" 2>/dev/null || true
-            fi
-          done
-          cd /tmp/out
-          git init -q -b ipa-artifact
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -qm "build result ${{ github.sha }}"
-          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" ipa-artifact
+        with:
+          name: Wasla-QA-15-evidence
+          path: shots
+          retention-days: 7

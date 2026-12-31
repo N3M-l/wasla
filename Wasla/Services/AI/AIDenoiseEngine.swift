@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreML
 import Foundation
+import Darwin
 
 /// إزالة نويز بالذكاء الاصطناعي على الجهاز بالكامل:
 /// NAFNet-SIDD-width32 (ECCV 2022) بأوزان Megvii الرسمية،
@@ -24,25 +25,27 @@ enum AIDenoiseEngine {
     /// مقاس إدخال النموذج الثابت (بلاطة + سياق حولها).
     static let tileInput = 640
     /// قلب البلاطة الذي يُكتب في الناتج؛ الباقي سياق يمنع
-    /// seams الحواف دون مزج تراكمي ثقيل الذاكرة.
+    /// حدود الحواف مع مزج 32 بكسل بين الجيران.
     static let tileCore = 512
     static var tileContext: Int { (tileInput - tileCore) / 2 }
 
     // MARK: - منطق نقي قابل للاختبار
 
-    /// بدايات بلاطات القلب على محور واحد: تغطية كاملة بلا
-    /// فجوات، وآخر بلاطة تنتهي عند الطول تمامًا.
+    // Keep the last core aligned to the same 32px network grid, even at edges.
+    static let feather = 16
     static func tileOrigins(length: Int, core: Int = tileCore) -> [Int] {
         guard length > 0, core > 0 else { return [] }
-        if length <= core { return [0] }
-        var origins: [Int] = []
-        var start = 0
-        while start + core < length {
-            origins.append(start)
-            start += core
-        }
-        origins.append(length - core)
-        return origins
+        return Array(stride(from: 0, to: length, by: core))
+    }
+
+    static func seamWeight(_ offset: Int) -> Double {
+        let u = max(0, min(1, (Double(offset) + 0.5) / Double(2 * feather)))
+        return u * u * (3 - 2 * u)
+    }
+
+    static func mix(_ previous: UInt8, _ next: UInt8, offset: Int) -> UInt8 {
+        let a = seamWeight(offset)
+        return UInt8(clamping: Int((Double(previous) * (1 - a) + Double(next) * a).rounded()))
     }
 
     /// مزج نتيجة النموذج مع الأصل بقوة 0...100:
@@ -130,35 +133,56 @@ enum AIDenoiseEngine {
         let original = pixels
         let alpha = min(100, max(0, strength)) / 100
 
+        #if DEBUG
+        let start = ProcessInfo.processInfo.systemUptime
+        let thermal = ProcessInfo.processInfo.thermalState.rawValue
+        var peak = 0
+        #endif
         for originY in tileOrigins(length: height) {
+            let top = max(0, originY - feather)
+            let bottom = min(height, originY + tileCore + feather)
+            let stop = originY == 0 ? top : min(bottom, originY + feather)
+            // Save only the overlap band, never a full floating-point accumulator.
+            let prior = Array(pixels[(top * width * 4)..<(stop * width * 4)])
             for originX in tileOrigins(length: width) {
                 guard !Task.isCancelled else { return nil }
-                guard let tile = predictTile(
-                    model: model, pixels: original,
-                    width: width, height: height,
-                    originX: originX, originY: originY)
-                else { return nil }
-                // كتابة قلب البلاطة فقط ممزوجًا مع الأصل
-                let coreWidth = min(tileCore, width - originX)
-                let coreHeight = min(tileCore, height - originY)
-                for y in 0..<coreHeight {
-                    for x in 0..<coreWidth {
-                        let source = ((tileContext + y) * tileInput
-                                      + tileContext + x) * 3
-                        let destination = ((originY + y) * width
-                                           + originX + x) * 4
+                let result = autoreleasepool {
+                    predictTile(model: model, pixels: original, width: width, height: height,
+                                originX: originX, originY: originY)
+                }
+                guard let tile = result else { return nil }
+                let left = max(0, originX - feather)
+                let right = min(width, originX + tileCore + feather)
+                for y in top..<bottom {
+                    let inputRow = (tileContext + y - originY) * tileInput
+                    for x in left..<right {
+                        let source = (inputRow + tileContext + x - originX) * 3
+                        let destination = (y * width + x) * 4
                         for channel in 0..<3 {
-                            let denoised = Double(tile[source + channel])
-                                * 255
-                            pixels[destination + channel] = blended(
-                                original: original[destination + channel],
-                                denoised: denoised,
+                            let index = destination + channel
+                            let value = blended(original: original[index],
+                                denoised: Double(tile[source + channel]) * 255,
                                 strength: alpha * 100)
+                            pixels[index] = originX > 0 && x < originX + feather
+                                ? mix(pixels[index], value, offset: x - left) : value
                         }
                     }
                 }
+                #if DEBUG
+                var usage = rusage()
+                if getrusage(RUSAGE_SELF, &usage) == 0 { peak = max(peak, Int(usage.ru_maxrss)) }
+                #endif
+            }
+            for y in top..<stop {
+                for i in 0..<(width * 4) {
+                    let k = y * width * 4 + i
+                    pixels[k] = mix(prior[(y - top) * width * 4 + i], pixels[k], offset: y - top)
+                }
             }
         }
+        #if DEBUG
+        print("NAF_QA \(width)x\(height) seconds=\(ProcessInfo.processInfo.systemUptime - start) process_peak_rss=\(peak) thermal=\(thermal)->\(ProcessInfo.processInfo.thermalState.rawValue)")
+        #endif
         return makeImage(pixels: pixels, width: width, height: height)
     }
 

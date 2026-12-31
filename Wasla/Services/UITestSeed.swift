@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 import SwiftData
 import UIKit
@@ -96,3 +97,5 @@ enum UITestSeed {
         return image.jpegData(compressionQuality: 0.9)
     }
 }
+
+#endif

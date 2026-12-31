@@ -7,7 +7,7 @@ import Network
 /// قائمة الكاميرا هو الطريق، والواجهة تقول ذلك صراحة.
 /// إذن الشبكة المحلية من iOS شرط: بدونه لا نتائج ولا خطأ صامت.
 final class DiscoveryService: @unchecked Sendable {
-    /// نوع خدمة ← طريقة النقل المرجحة. _http._tcp عام جدًا فلا يُستخدم
+    /// نوع خدمة ← طريقة النقل المرجحة. HTTP عام جدًا فلا يُستخدم
     /// للاكتشاف حتى لا تمتلئ القائمة بأجهزة ليست كاميرات.
     static let serviceTypes: [(type: String, transport: CameraTransportKind)] = [
         ("_ptp._tcp", .ptpIP),
