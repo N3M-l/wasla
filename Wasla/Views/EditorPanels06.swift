@@ -206,6 +206,7 @@ struct HSLPanel: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("قناة \(channel.label)")
+                        .accessibilityIdentifier("editor-hsl-channel-\(channel.name)")
                         .accessibilityAddTraits(selected == channel.name ? .isSelected : [])
                     }
                 }
@@ -231,6 +232,7 @@ struct HSLPanel: View {
                 range: -100...100, gradient: [.black, activeColor, .white],
                 onEditingChanged: onEditingChanged)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("editor-hsl")
     }
 }

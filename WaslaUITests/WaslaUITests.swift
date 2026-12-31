@@ -546,7 +546,7 @@ extension WaslaUITests {
         let mixer = app.buttons["editor-subtab-hsl"].firstMatch
         XCTAssertTrue(mixer.waitForExistence(timeout: 5))
         mixer.tap()
-        XCTAssertTrue(app.buttons["قناة أحمر"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["editor-hsl-channel-red"].firstMatch.waitForExistence(timeout: 5))
         attachScreenshot(of: app, name: "08b3-studio-mixer")
         // كل قسم يُفتح ويُلتقط: أقسام بأيقونات وتبويبات فرعية
         // بمنزلق واحد كما لايت روم، بلا زر ميت.
