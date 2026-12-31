@@ -1,11 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// نظام تصميم وَصلة — مرجع المحرر البصري الملزم (2026-12-27):
-/// أسود/رمادي داكن جدًا، ألواح ‎#1c1c1e‎ تقريبًا، أحمر مرجاني
-/// ‎#FF4D4D‎ تقريبًا للتمييز والتصدير والحالة المفعّلة فقط،
-/// نص أبيض وقيم رمادية. خطوط صغيرة مهنية وأشرطة نحيفة بأيقونات
-/// بدل العناوين الضخمة، كما في مرجعَي الآيفون والآيباد.
+/// Neutral surfaces and adaptive mint controls.
 enum WaslaTheme {
     /// لون ديناميكي ليلي/نهاري (المرحلة 10): الليلي هو مرجع
     /// المحرر الأسود، والنهاري رمادي فاتح محايد لا ينافس الصور.
@@ -25,16 +21,18 @@ enum WaslaTheme {
     }
     static let background = dyn(dark: (0.035, 0.035, 0.04),
                                 light: (0.94, 0.94, 0.95))
-    static let panel = dyn(dark: (0.11, 0.11, 0.118),
+    static let panel = dyn(dark: (0.090, 0.098, 0.106),
                            light: (1.0, 1.0, 1.0))
     static let panelElevated = dyn(dark: (0.173, 0.173, 0.18),
                                    light: (0.90, 0.90, 0.91))
     static let hairline = dynAlpha(dark: (1, 0.14), light: (0, 0.14))
     static let textPrimary = dynAlpha(dark: (1, 0.94), light: (0, 0.90))
-    static let textSecondary = dynAlpha(dark: (1, 0.55), light: (0, 0.55))
-    /// الأحمر المرجاني ‎#FF4D4D‎: تصدير وتمييز ومفعّل فقط، باقتصاد.
-    static let accent = Color(red: 1.0, green: 0.302, blue: 0.302)
-    /// تعبئة حمراء خفيفة لخلفية العنصر المفعّل.
+    static let textSecondary = dynAlpha(dark: (1, 0.70), light: (0, 0.66))
+    static let accent = dyn(dark: (0.526, 0.925, 0.835), light: (0.0, 0.39, 0.33))
+    static let onAccent = dyn(dark: (0.035, 0.13, 0.12), light: (1, 1, 1))
+    static func studio(_ size: CGFloat) -> Font {
+        .custom("IBMPlexSansArabic-Medium", size: size, relativeTo: .subheadline)
+    }
     static let accentSoft = accent.opacity(0.16)
     /// تحذير فقط، لا لون أزرار عام.
     static let warning = Color(red: 0.95, green: 0.62, blue: 0.25)
@@ -113,7 +111,7 @@ struct WaslaIconButton: View {
     }
 }
 
-/// زر أساسي أحمر ممتلئ كما زر «تصدير» في المرجع — للفعل الأساسي
+/// زر أساسي ممتلئ كما زر «تصدير» في المرجع — للفعل الأساسي
 /// الوحيد في الشاشة، لا يُستخدم بانتشار.
 struct WaslaPrimaryButton: View {
     let title: String
@@ -132,8 +130,8 @@ struct WaslaPrimaryButton: View {
                         .font(.system(size: 15, weight: .semibold))
                 }
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16)
+            .foregroundStyle(WaslaTheme.onAccent)
+            .padding(.horizontal, 12)
             .frame(minHeight: 44)
             .background(WaslaTheme.accent,
                         in: RoundedRectangle(cornerRadius: 9))

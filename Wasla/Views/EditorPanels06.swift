@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// لوحات المرحلة 06: منحنى درجات، مزج ألوان HSL، تدرج ألوان،
-/// قص واستقامة — بمرجع المحرر البصري: ألواح داكنة، أحمر مرجاني
+/// قص واستقامة — بمرجع المحرر البصري: ألواح محايدة، لون نعناعي
 /// للمفعّل، منزلقات بقيم رقمية وإعادة ضبط بالضغط المزدوج.
 
 /// صف منزلق مستقل للوحات 06 بنفس شكل منزلقات المحرر.
@@ -15,31 +15,38 @@ struct PanelSliderRow: View {
     let onEditingChanged: (Bool) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(title)
-                    .font(.subheadline)
-                    .foregroundStyle(WaslaTheme.textPrimary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(format(value))
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(WaslaTheme.textSecondary)
-                    .lineLimit(1)
-                    .environment(\.layoutDirection, .leftToRight)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                onEditingChanged(true)
-                value = resetValue
-                onEditingChanged(false)
-            }
-            .accessibilityHint("اضغط مرتين على الاسم لإعادة ضبط القيمة")
+        HStack(spacing: 8) {
+            Text(title)
+                .font(WaslaTheme.studio(14))
+                .lineLimit(1).minimumScaleFactor(0.72)
+                .frame(width: 78, alignment: .leading)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { reset() }
+                .accessibilityHint("اضغط مرتين لإعادة الضبط")
+                .accessibilityAction(named: Text("إعادة الضبط")) { reset() }
             EditorSlider(value: $value, range: range, gradient: gradient,
                          accessibilityLabel: title,
                          accessibilityValue: format(value),
                          onEditingChanged: onEditingChanged)
+                .frame(maxWidth: .infinity)
+            Text(format(value))
+                .font(.system(size: 13, weight: .medium).monospacedDigit())
+                .foregroundStyle(WaslaTheme.accent)
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .environment(\.layoutDirection, .leftToRight)
+                .frame(width: 48, alignment: .trailing)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { reset() }
+                .accessibilityIdentifier("editor-slider-value")
         }
+    }
+
+    private func reset() {
+        onEditingChanged(true)
+        value = resetValue
+        onEditingChanged(false)
     }
 }
 
@@ -172,50 +179,57 @@ struct HSLPanel: View {
                 set: { hsl.setChannel($0, named: selected) })
     }
 
+    private var activeColor: Color {
+        Self.channelColors.first { $0.name == selected }?.color ?? .red
+    }
+
+    private var hueStops: [Color] {
+        let channels = Self.channelColors
+        let index = channels.firstIndex { $0.name == selected } ?? 0
+        return [channels[(index + channels.count - 1) % channels.count].color,
+                activeColor, channels[(index + 1) % channels.count].color]
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("مزج الألوان")
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-            HStack(spacing: 0) {
-                ForEach(Self.channelColors, id: \.name) { channel in
-                    Button {
-                        selected = channel.name
-                    } label: {
-                        Circle()
-                            .fill(channel.color)
-                            .frame(width: 26, height: 26)
-                            .overlay(Circle().strokeBorder(
-                                selected == channel.name
-                                    ? Color.white : Color.clear,
-                                lineWidth: 2.5))
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 2) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(Self.channelColors, id: \.name) { channel in
+                        Button { selected = channel.name } label: {
+                            Circle().fill(channel.color)
+                                .frame(width: 22, height: 22)
+                                .padding(3)
+                                .overlay(Circle().stroke(selected == channel.name
+                                    ? WaslaTheme.textPrimary : .clear, lineWidth: 1.5))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("قناة \(channel.label)")
+                        .accessibilityAddTraits(selected == channel.name ? .isSelected : [])
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("قناة \(channel.label)")
-                    .accessibilityAddTraits(selected == channel.name
-                                            ? .isSelected : [])
                 }
             }
-            .environment(\.layoutDirection, .leftToRight)
             PanelSliderRow(
-                title: "الدرجة",
+                title: "درجة اللون",
                 value: Binding(get: { channelBinding.wrappedValue.hue },
                                set: { channelBinding.wrappedValue.hue = $0 }),
-                range: -100...100, onEditingChanged: onEditingChanged)
+                range: -100...100, gradient: hueStops,
+                onEditingChanged: onEditingChanged)
             PanelSliderRow(
                 title: "التشبع",
                 value: Binding(
                     get: { channelBinding.wrappedValue.saturation },
                     set: { channelBinding.wrappedValue.saturation = $0 }),
-                range: -100...100, onEditingChanged: onEditingChanged)
+                range: -100...100, gradient: [.gray, activeColor],
+                onEditingChanged: onEditingChanged)
             PanelSliderRow(
                 title: "السطوع",
                 value: Binding(
                     get: { channelBinding.wrappedValue.luminance },
                     set: { channelBinding.wrappedValue.luminance = $0 }),
-                range: -100...100, onEditingChanged: onEditingChanged)
+                range: -100...100, gradient: [.black, activeColor, .white],
+                onEditingChanged: onEditingChanged)
         }
         .accessibilityIdentifier("editor-hsl")
     }

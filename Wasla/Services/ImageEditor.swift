@@ -50,6 +50,15 @@ enum ImageEditor {
     /// معاينة رخيصة أثناء سحب المنزلقات: تصغير المصدر أولًا
     /// لحد أقصى 1600 بكسل، والتصدير يبقى كامل الدقة دائمًا.
     /// الوصفة نفسها بلا أي طبقة مختلفة عن التصدير.
+    static func renderInteractive(_ source: CGImage, edit: EditSettings) -> UIImage? {
+        var fast = edit
+        fast.noiseMode = .fast
+        let result = apply(fast, to: CIImage(cgImage: source))
+        guard !Task.isCancelled, let frame = context.createCGImage(result, from: result.extent)
+        else { return nil }
+        return UIImage(cgImage: frame)
+    }
+
     static func renderPreview(data: Data, edit: EditSettings,
                               maxDimension: CGFloat = 1600,
                               forceFastNoise: Bool = false) -> UIImage? {
@@ -70,7 +79,7 @@ enum ImageEditor {
         // نويز AI محلي: لا يُشغَّل أثناء سحب المنزلق (ثوانٍ
         // للصورة)؛ عند الإفلات يحل محل التقليدي، وعند فشل
         // النموذج ترجع المعاينة للتقليدي كما كان.
-        if AIDenoiseEngine.isActive(edit), !forceFastNoise {
+        if AIDenoiseEngine.isActive(edit), !forceFastNoise, !Task.isCancelled {
             let cleanEdit = AIDenoiseEngine
                 .editWithoutTraditionalNoise(previewEdit)
             let clean = apply(cleanEdit, to: scaled)
@@ -80,6 +89,7 @@ enum ImageEditor {
                 return UIImage(cgImage: denoised)
             }
         }
+        guard !Task.isCancelled else { return nil }
         let edited = apply(previewEdit, to: scaled)
         guard let cg = context.createCGImage(edited, from: edited.extent)
         else { return nil }

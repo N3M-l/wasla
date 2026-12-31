@@ -132,6 +132,7 @@ enum AIDenoiseEngine {
 
         for originY in tileOrigins(length: height) {
             for originX in tileOrigins(length: width) {
+                guard !Task.isCancelled else { return nil }
                 guard let tile = predictTile(
                     model: model, pixels: original,
                     width: width, height: height,

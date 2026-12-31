@@ -528,6 +528,10 @@ extension WaslaUITests {
         XCTAssertNotEqual(valueLabel.label, valueBefore,
                           "نص قيمة المنزلق الظاهر يجب أن يتغير "
                           + "مع السحب (النص: \(valueLabel.label))")
+        // Only frames committed by the live renderer before touch-up count.
+        let canvas = app.descendants(matching: .any)["editor-image-area"].firstMatch
+        let frames = Int(canvas.value as? String ?? "0") ?? 0
+        XCTAssertGreaterThan(frames, 1, "يجب رسم أكثر من معاينة أثناء السحب قبل رفع الإصبع")
         attachScreenshot(of: app, name: "08b2-editor-slider-dragged")
         // قسم آخر يُضغط ويغيّر المنزلق المعروض (الحرارة)
         let colorTab = app.buttons["editor-section-color"].firstMatch
@@ -539,6 +543,11 @@ extension WaslaUITests {
                 .waitForExistence(timeout: 5),
             "ضغط قسم اللون يجب أن يعرض تبويب الحرارة")
 
+        let mixer = app.buttons["editor-subtab-hsl"].firstMatch
+        XCTAssertTrue(mixer.waitForExistence(timeout: 5))
+        mixer.tap()
+        XCTAssertTrue(app.buttons["قناة أحمر"].firstMatch.waitForExistence(timeout: 5))
+        attachScreenshot(of: app, name: "08b3-studio-mixer")
         // كل قسم يُفتح ويُلتقط: أقسام بأيقونات وتبويبات فرعية
         // بمنزلق واحد كما لايت روم، بلا زر ميت.
         for key in ["light", "color", "effects", "detail",

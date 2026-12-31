@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// تنقّل بمرجع المحرر البصري (2026-12-27): أسود وأحمر مرجاني.
+/// تنقّل بمرجع المحرر البصري (2026-12-27): ألواح محايدة وتمييز نعناعي.
 /// على الآيفون شريط سفلي بأيقونات وعناوين صغيرة والمفعّل أحمر،
-/// وعلى الآيباد سكة جانبية نحيفة والمفعّل بخلفية حمراء كما سكة
+/// وعلى الآيباد سكة جانبية نحيفة والمفعّل بخلفية مميزة كما سكة
 /// أدوات المحرر في المرجع. مظهر داكن مفروض على التطبيق كله.
 struct ContentView: View {
     enum Section: String, CaseIterable, Identifiable {
@@ -151,7 +151,7 @@ struct ContentView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(isRail && isSelected ? .white
+        .foregroundStyle(isRail && isSelected ? WaslaTheme.onAccent
                          : isSelected ? WaslaTheme.accent
                                       : WaslaTheme.textSecondary)
         .accessibilityIdentifier(item.accessibilityID)
