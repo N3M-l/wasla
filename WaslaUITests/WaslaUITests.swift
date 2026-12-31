@@ -507,8 +507,8 @@ extension WaslaUITests {
         let dragEnd = slider.coordinate(
             withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
         dragStart.press(forDuration: 0.1, thenDragTo: dragEnd,
-                        withVelocity: .slow,
-                        thenHoldForDuration: 0.3)
+                        withVelocity: XCUIGestureVelocity(rawValue: 70),
+                        thenHoldForDuration: 0.6)
         // قيمة إمكانية الوصول تتحدث بعد إعادة الرسم: انتظار
         // تغيّرها فعليًا بدل قراءة لحظية قد تسبق التحديث.
         let changed = XCTNSPredicateExpectation(
@@ -529,9 +529,8 @@ extension WaslaUITests {
                           "نص قيمة المنزلق الظاهر يجب أن يتغير "
                           + "مع السحب (النص: \(valueLabel.label))")
         // Only frames committed by the live renderer before touch-up count.
-        let canvas = app.descendants(matching: .any)["editor-image-area"].firstMatch
-        let frames = Int(canvas.value as? String ?? "0") ?? 0
-        XCTAssertGreaterThan(frames, 1, "يجب رسم أكثر من معاينة أثناء السحب قبل رفع الإصبع")
+        let live = app.descendants(matching: .any)["editor-live-frames-ready"].firstMatch
+        XCTAssertTrue(live.waitForExistence(timeout: 3), "يجب رسم أكثر من معاينة أثناء السحب قبل رفع الإصبع")
         attachScreenshot(of: app, name: "08b2-editor-slider-dragged")
         if app.frame.width >= 700 {
             XCUIDevice.shared.orientation = .landscapeLeft

@@ -420,6 +420,8 @@ struct EditorView: View {
                 Text(photo.fileName)
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1).truncationMode(.middle)
+                    .accessibilityIdentifier(Self.recordingUITest && dragFrameCount >= 2
+                        ? "editor-live-frames-ready" : "editor-file-name")
                     .environment(\.layoutDirection, .leftToRight)
                 if let currentIndex, !filmstripItems.isEmpty {
                     Text("\(currentIndex + 1) / \(filmstripItems.count)")
@@ -783,7 +785,6 @@ struct EditorView: View {
             .environment(\.layoutDirection, .leftToRight)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("editor-image-area")
-            .accessibilityValue(Text(Self.recordingUITest ? String(dragFrameCount) : ""))
             .contentShape(Rectangle())
             .simultaneousGesture(
                 LongPressGesture(minimumDuration: 0.25)
@@ -1644,6 +1645,7 @@ struct EditorView: View {
                            var changed = photo
                            changed.edit[keyPath: keyPath] = value
                            photo = changed
+                           if isSliderDragging { renderDrag() }
                        }),
                        range: range, gradient: gradient, resetValue: resetValue,
                        format: { format.text($0) }, onEditingChanged: sliderEditingChanged)
@@ -2396,7 +2398,7 @@ struct EditorView: View {
         if let previewData {
             Task { @MainActor in
                 let prepared = await Task.detached(priority: .userInitiated) {
-                    () -> (UIImage?, Data?, NoiseCurve.Suggestion?) in
+                    () -> (UIImage?, Data?, NoiseCurve.Suggestion?, CGImage?) in
                     let image = ThumbnailImageCache.decode(
                         data: previewData, maxPixel: 1600)
                     let sourceData = image?.jpegData(
@@ -2404,12 +2406,14 @@ struct EditorView: View {
                     let estimate = fallbackISO == nil
                         ? NoiseEstimator.estimate(data: previewData)
                         : nil
-                    return (image, sourceData, estimate)
+                    let fast = ThumbnailImageCache.decode(data: sourceData ?? previewData, maxPixel: 900)?.cgImage
+                    return (image, sourceData, estimate, fast)
                 }.value
                 guard photo.id == photoID else { return }
                 original = prepared.0
                 previewSourceData = prepared.1
                 noiseEstimate = prepared.2
+                if dragSource == nil { dragSource = prepared.3 }
                 if photo.edit.isNeutral, let image = prepared.0 {
                     rendered = image
                 }
@@ -2484,7 +2488,10 @@ struct EditorView: View {
                       isSliderDragging, let frame = result.0 else { return }
                 rendered = frame
                 histogram = result.1
-                if Self.recordingUITest { dragFrameCount += 1 }
+                if Self.recordingUITest {
+                    dragFrameCount += 1
+                    if dragFrameCount == 2 { print("Wasla UI: two live frames committed during touch") }
+                }
                 if photo.edit == edit { return }
             }
         }
