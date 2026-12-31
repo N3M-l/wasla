@@ -533,6 +533,16 @@ extension WaslaUITests {
         let frames = Int(canvas.value as? String ?? "0") ?? 0
         XCTAssertGreaterThan(frames, 1, "يجب رسم أكثر من معاينة أثناء السحب قبل رفع الإصبع")
         attachScreenshot(of: app, name: "08b2-editor-slider-dragged")
+        if app.frame.width >= 700 {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            defer { XCUIDevice.shared.orientation = .portrait }
+            XCTAssertTrue(slider.waitForExistence(timeout: 5))
+            let landscape = app.screenshot()
+            let attachment = XCTAttachment(screenshot: landscape)
+            attachment.name = "08b2-studio-landscape"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
         // قسم آخر يُضغط ويغيّر المنزلق المعروض (الحرارة)
         let colorTab = app.buttons["editor-section-color"].firstMatch
         XCTAssertTrue(scrollUntilHittable(app, colorTab),

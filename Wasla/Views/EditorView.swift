@@ -41,6 +41,7 @@ struct EditorView: View {
     /// حفظ تعديل الصورة الحالية قبل تبديلها بأخرى من الشريط.
     let persistPhoto: (PhotoItem) -> Void
 
+    @EnvironmentObject private var appSettings: AppSettings
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -241,6 +242,7 @@ struct EditorView: View {
             }
         }
         .waslaScreen()
+        .environment(\.layoutDirection, appSettings.language.layoutDirection)
         .onChange(of: errorMessage) { _, newValue in
             if let newValue {
                 DiagnosticLog.shared.log(
