@@ -739,8 +739,8 @@ extension WaslaUITests {
     private func canvasPixels(_ app: XCUIApplication) throws -> Data {
         let area = app.descendants(matching: .any)["editor-image-area"].firstMatch
         let image = try XCTUnwrap(area.screenshot().image.cgImage)
-        let rect = CGRect(x: CGFloat(image.width) * 0.25, y: CGFloat(image.height) * 0.30,
-                          width: CGFloat(image.width) * 0.5, height: CGFloat(image.height) * 0.4)
+        let rect = CGRect(x: CGFloat(image.width) * 0.12, y: CGFloat(image.height) * 0.19,
+                          width: CGFloat(image.width) * 0.76, height: CGFloat(image.height) * 0.62)
         let core = try XCTUnwrap(image.cropping(to: rect.integral))
         return try XCTUnwrap(UIImage(cgImage: core).pngData())
     }
@@ -750,7 +750,7 @@ extension WaslaUITests {
         for lang in ["ar", "en"] {
             for mode in ["dark", "light"] {
                 let app = XCUIApplication()
-                app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo", "-wasla.language", lang,
+                app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo", "-wasla.resetChart", "-wasla.language", lang,
                                        "-wasla.appearance", mode]
                 app.launch()
                 let cell = app.buttons["match-photo-SEED0002.jpg"].firstMatch
@@ -804,9 +804,16 @@ extension WaslaUITests {
         }
     }
 
-    func testStudioSliderDrags() throws {
+    func testStudioSliderDrags() throws { try checkSliders("studio") }
+    func testMixerDrags() throws { try checkSliders("mixer") }
+    func testGradingDrags() throws { try checkSliders("grading") }
+    func testLinearMaskDrags() throws { try checkSliders("linear") }
+    func testRadialMaskDrags() throws { try checkSliders("radial") }
+    func testAIAndGeometryDrags() throws { try checkSliders("geometry") }
+
+    private func checkSliders(_ group: String) throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo", "-wasla.language", "en", "-wasla.appearance", "dark"]
+        app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo", "-wasla.resetChart", "-wasla.language", "en", "-wasla.appearance", "dark"]
         app.launch()
         defer { app.terminate() }
         let cell = app.buttons["match-photo-SEED0002.jpg"].firstMatch
@@ -837,14 +844,66 @@ extension WaslaUITests {
             XCTAssertGreaterThanOrEqual(slider.frame.width, 44, tag)
             let old = try XCTUnwrap(slider.value as? String)
             let pixels = try canvasPixels(app)
-            slider.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: 0.50))
-                .press(forDuration: 0.12, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: 0.50)),
+            let target: CGFloat = label.hasPrefix("Start") ? 0.27 : 0.68
+            slider.coordinate(withNormalizedOffset: CGVector(dx: 0.43, dy: 0.50))
+                .press(forDuration: 0.12, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: target, dy: 0.50)),
                        withVelocity: XCUIGestureVelocity(rawValue: 70), thenHoldForDuration: 0.55)
             attachScreenshot(of: app, name: "studio-" + tag)
             XCTAssertNotEqual(old, slider.value as? String, tag)
             XCTAssertTrue(app.descendants(matching: .any)["editor-live-frames-ready"].firstMatch.waitForExistence(timeout: 3), tag)
             let after = try canvasPixels(app)
             XCTAssertTrue(pixels != after, tag)
+        }
+        if group == "mixer" {
+            choose("editor-section-color")
+            choose("editor-subtab-hsl")
+            for channel in ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"] {
+                let id = "editor-hsl-channel-" + channel
+                choose(id)
+                XCTAssertTrue(app.buttons[id].firstMatch.isSelected)
+                for label in ["Hue", "Saturation", "Luminance"] { try drag(label, channel + "-" + label) }
+            }
+            return
+        }
+        if group == "grading" {
+            choose("editor-section-color")
+            choose("editor-subtab-grading")
+            for zone in ["shadows", "midtones", "highlights"] {
+                choose("editor-zone-" + zone)
+                for label in ["Strength", "Hue"] { try drag(label, zone + "-" + label) }
+                if zone == "shadows" { try drag("Balance", "balance") }
+            }
+            return
+        }
+        if group == "geometry" {
+            choose("Crop")
+            try drag("Straighten", "straighten")
+            choose("Edit")
+            choose("editor-section-noise")
+            let toggle = app.switches["editor-noise-ai"].firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            toggle.tap()
+            let strength = app.sliders.matching(NSPredicate(format: "label == %@", "AI strength")).firstMatch
+            XCTAssertTrue(strength.waitForExistence(timeout: 120))
+            try drag("AI strength", "AI-strength")
+            toggle.tap()
+            return
+        }
+        if group == "linear" || group == "radial" {
+            choose("Masks")
+            choose("editor-mask-add-" + group)
+            for label in ["Exposure","Shadows","Clarity","Saturation","Denoise"] {
+                try drag(label, group + "-" + label)
+            }
+            let shape = app.buttons["editor-page-0-2"].firstMatch
+            if !shape.isHittable {
+                app.scrollViews.containing(.slider, identifier: "editor-slider").firstMatch.swipeDown()
+            }
+            shape.tap()
+            let geometry = group == "linear" ? ["Softness","Start X","Start Y","End X","End Y"]
+                                             : ["Feather","Radius X","Radius Y","Center X","Center Y"]
+            for label in geometry { try drag(label, group + "-" + label) }
+            return
         }
         for (key, labels) in [("light", ["Exposure","Contrast","Highlights","Shadows","Whites","Blacks"]),
                               ("color", ["Temp","Tint","Vibrance","Saturation"]),

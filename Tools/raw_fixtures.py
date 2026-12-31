@@ -42,7 +42,7 @@ for name,url,digest in [["canon-eos-40d-sraw.cr2","https://raw.pixls.us/getfile.
  ext=name.split('.')[-1]
  dest=out/('sample.'+ext)
  if dest.exists():continue
- for src in ['https://www.exav.org/viewer/demo/examples/'+name, 'https://www.exav.org/viewer/demo/examples/raw/'+name,url]:
+ for src in ['https://raw.githubusercontent.com/sylvinus/exav-samples/main/viewer/'+name,url]:
   try:
    with urlopen(src,timeout=14) as f: raw=f.read(10000000)
    if hashlib.sha256(raw).hexdigest()!=digest:continue

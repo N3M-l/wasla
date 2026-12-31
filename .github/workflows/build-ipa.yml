@@ -22,6 +22,7 @@ jobs:
           for s in 20 29 40 58 60 76 80 87 120 152 167 180; do
             sips -z $s $s "$ICONDIR/icon-1024.png" --out "$ICONDIR/icon-$s.png" >/dev/null
           done
+          xcrun swift Tools/qa_icons.swift "$ICONDIR"/*.png
           ls -lh "$ICONDIR"
 
       - uses: actions/setup-python@v5
@@ -69,11 +70,17 @@ jobs:
         run: |
           set -eo pipefail
           failed=0
+          mkdir -p shots
           for KIND in iPad iPhone; do
             SIM=$(xcrun simctl list devices available | grep -E "$KIND" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
             echo "Simulator ($KIND): $SIM"
             xcodebuild test -project Wasla.xcodeproj -scheme Wasla -resultBundlePath "$KIND.xcresult" -destination "platform=iOS Simulator,id=$SIM" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee -a build.log || failed=1
-            xcrun xcresulttool export attachments --path "$KIND.xcresult" --output-path "shots/$KIND" || true
+            xcrun xcresulttool export attachments --path "$KIND.xcresult" --output-path "shots/$KIND" || failed=1
+            test -s "shots/$KIND/manifest.json" || failed=1
+            xcrun simctl shutdown "$SIM" || true
+          done
+          for ext in cr2 cr3 dng; do
+            if [ "$(grep -c "RAW_E2E $ext rawOriginal" build.log)" -ne 2 ]; then failed=1; fi
           done
           if grep -Eq 'RAW_INPUT_MISSING|RAW_FALLBACK' build.log || test -f /tmp/deps-failed; then failed=1; fi
           exit "$failed"

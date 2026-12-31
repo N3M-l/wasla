@@ -55,8 +55,14 @@ struct EditorView: View {
     @State private var showFilmstrip = false
     @State private var livePassActive = false
     @State private var dragSource: CGImage?
+    @State private var noisePreview: ImageEditor.NoisePreview?
+    @State private var noiseWork: Task<ImageEditor.NoisePreview?, Never>?
+    @State private var noiseFailed = false
     #if DEBUG
     @State private var lastLiveEdit: EditSettings?
+    @State private var liveSample: Data?
+    @State private var photoRect: CGRect = .zero
+    @State private var samplePending = false
     @State private var dragFrameCount = 0
     private static let recordingUITest = UITestSeed.isRequested
     #endif
@@ -793,6 +799,11 @@ struct EditorView: View {
             .environment(\.layoutDirection, .leftToRight)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("editor-image-area")
+            #if DEBUG
+            .onChange(of: geometry.frame(in: .global), initial: true) { _, bounds in
+                if Self.recordingUITest { photoRect = bounds }
+            }
+            #endif
             .contentShape(Rectangle())
             .simultaneousGesture(
                 LongPressGesture(minimumDuration: 0.25)
@@ -1087,12 +1098,12 @@ struct EditorView: View {
 
     private var copyPasteBar: some View {
         HStack(spacing: 8) {
-            copyPasteButton(title: "نسخ التعديلات", icon: "doc.on.doc",
+            copyPasteButton(title: appSettings.t("نسخ التعديلات", "Copy edits"), icon: "doc.on.doc",
                             isDisabled: false) {
                 copyEdits()
             }
             .accessibilityIdentifier("editor-copy")
-            copyPasteButton(title: "لصق", icon: "doc.on.clipboard",
+            copyPasteButton(title: appSettings.t("لصق", "Paste"), icon: "doc.on.clipboard",
                             isDisabled: copiedSnapshot == nil) {
                 pasteEdits()
             }
@@ -1185,7 +1196,7 @@ struct EditorView: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .id(tool.rawValue + section.rawValue + selectedControlID)
+        .id(tool.rawValue + section.rawValue + selectedControlID + String(maskPanelTab) + String(maskControlTab))
         .background(WaslaTheme.panel)
     }
 
@@ -1256,7 +1267,7 @@ struct EditorView: View {
                 Button {
                     selection.wrappedValue = pair.offset
                 } label: {
-                    Text(pair.element)
+                    Text(localizedEditor(pair.element))
                         .font(.subheadline.weight(
                             isSelected ? .semibold : .regular))
                         .lineLimit(1)
@@ -1276,6 +1287,7 @@ struct EditorView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(isSelected ? WaslaTheme.accent
                                             : WaslaTheme.textPrimary)
+                .accessibilityIdentifier("editor-page-\(pair.offset)-\(titles.count)")
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
@@ -1458,10 +1470,9 @@ struct EditorView: View {
                     ("vignette", "تظليل الحواف")]
                 .map { ControlTab(id: $0.0, title: $0.1) }
         case .detail:
-            return [("sharpness", "الحدة"),
-                    ("detail-keep", "حفظ التفاصيل")]
-                .map { ControlTab(id: $0.0, title: $0.1) }
+            return [ControlTab(id: "sharpness", title: "الحدة")]
         case .noise:
+            if photo.edit.aiNoiseEnabled { return [ControlTab(id: "ai", title: "AI")] }
             return [("noise-luminance", "نويز الإضاءة"),
                     ("noise-color", "نويز اللون"),
                     ("noise-detail", "حفظ التفاصيل")]
@@ -1581,28 +1592,26 @@ struct EditorView: View {
         case .optics:
             opticsPanel
         case .detail:
-            if activeID == "detail-keep" {
-                sliderRow("حفظ التفاصيل", \.noiseDetail, 0...100,
-                          format: .plain, resetValue: 50)
-            } else {
-                sliderRow("الحدة", \.sharpness, 0...100, format: .plain)
-            }
+            sliderRow("الحدة", \.sharpness, 0...100, format: .plain)
             pixelPreviewButton
         case .noise:
-            noiseModeRow
-            suggestedNoiseRow
-            aiNoiseRow
-            switch activeID {
-            case "noise-color":
-                sliderRow("ضوضاء اللون", \.colorNoiseReduction, 0...100,
-                          format: .plain)
-            case "noise-detail":
-                sliderRow("حفظ التفاصيل", \.noiseDetail, 0...100,
-                          format: .plain, resetValue: 50)
-            default:
-                sliderRow("ضوضاء الإضاءة", \.noiseReduction, 0...100,
-                          format: .plain)
+            if !photo.edit.aiNoiseEnabled {
+                switch activeID {
+                case "noise-color":
+                    sliderRow("ضوضاء اللون", \.colorNoiseReduction, 0...100, format: .plain)
+                case "noise-detail":
+                    if photo.edit.noiseReduction > 0 {
+                        sliderRow("حفظ التفاصيل", \.noiseDetail, 0...100, format: .plain, resetValue: 50)
+                    } else {
+                        Text(appSettings.t("ارفع تقليل ضوضاء الإضاءة أولاً", "Increase luminance reduction first."))
+                    }
+                default:
+                    sliderRow("ضوضاء الإضاءة", \.noiseReduction, 0...100, format: .plain)
+                }
+                noiseModeRow
+                suggestedNoiseRow
             }
+            aiNoiseRow
             pixelPreviewButton
             if let exif, !exif.detailParts.isEmpty {
                 Text(exif.detailParts.joined(separator: " • "))
@@ -1667,6 +1676,8 @@ struct EditorView: View {
         if editing {
     #if DEBUG
             lastLiveEdit = nil
+            liveSample = nil
+            samplePending = false
             dragFrameCount = 0
     #endif
             isSliderDragging = true
@@ -1689,7 +1700,7 @@ struct EditorView: View {
     /// وضع سريع/جودة — اختيار حقيقي يغيّر طبقات المعالجة.
     private var noiseModeRow: some View {
         HStack(spacing: 8) {
-            Text("الوضع")
+            Text(appSettings.t("الوضع", "Mode"))
                 .font(.subheadline)
                 .lineLimit(1)
             Spacer(minLength: 4)
@@ -1698,7 +1709,7 @@ struct EditorView: View {
                 Button {
                     performChange { photo.edit.noiseMode = mode }
                 } label: {
-                    Text(mode.rawValue)
+                    Text(appSettings.t(mode.rawValue, mode == .fast ? "Fast" : "Quality"))
                         .font(.subheadline.weight(isSelected ? .semibold
                                                              : .regular))
                         .lineLimit(1)
@@ -1757,19 +1768,18 @@ struct EditorView: View {
         }
     }
 
-    /// نويز AI محلي بالكامل (NAFNet داخل التطبيق، بلا نت):
-    /// خيار واضح جنب التقليدي، يحل محله عند التفعيل ويأخذ
-    /// ثوانٍ للصورة فيُطبق عند إفلات المنزلق لا أثناء السحب،
-    /// وفشل النموذج يرجع للتقليدي تلقائيًا.
     @ViewBuilder
     private var aiNoiseRow: some View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle(isOn: Binding(
                 get: { photo.edit.aiNoiseEnabled },
                 set: { value in
-                    performChange { photo.edit.aiNoiseEnabled = value }
+                    performChange {
+                        photo.edit.aiNoiseEnabled = value
+                        if value && photo.edit.aiNoiseStrength <= 0 { photo.edit.aiNoiseStrength = 70 }
+                    }
                 })) {
-                Text("نويز AI (محلي)")
+                Text(appSettings.t("نويز AI (محلي)", "AI denoise (on device)"))
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
             }
@@ -1779,15 +1789,17 @@ struct EditorView: View {
             .accessibilityIdentifier("editor-noise-ai")
             .accessibilityLabel("إزالة النويز بالذكاء الاصطناعي على الجهاز")
             if photo.edit.aiNoiseEnabled {
-                sliderRow("قوة نويز AI", \.aiNoiseStrength, 0...100,
-                          format: .plain, resetValue: 70)
+                if noiseFailed {
+                    Text(appSettings.t("تعذرت معاينة النموذج. أوقفه للعودة إلى المعالجة العادية.",
+                                       "AI preview failed. Turn it off to resume regular editing."))
+                } else if noisePreview != nil {
+                    sliderRow("قوة نويز AI", \.aiNoiseStrength, 1...100, format: .plain, resetValue: 70)
+                } else {
+                    ProgressView(appSettings.t("تجهيز المعاينة محليًا", "Preparing on-device preview"))
+                }
+            } else if !AIDenoiseEngine.isAvailable {
+                Text(appSettings.t("النموذج غير متاح", "Model unavailable"))
             }
-            Text(AIDenoiseEngine.isAvailable
-                 ? "نموذج داخل التطبيق يعمل على جهازك فقط دون نت، ويأخذ ثوانٍ للصورة. جرّبه بمعاينة 100% وقبل/بعد."
-                 : "نموذج AI غير متاح في هذه النسخة؛ التقليدي يعمل كما هو.")
-                .font(.caption2)
-                .foregroundStyle(WaslaTheme.textSecondary)
-                .lineLimit(3)
         }
     }
 
@@ -1837,7 +1849,7 @@ struct EditorView: View {
                         photo.edit.chromaticAberration = value ? 100 : 0
                     }
                 })) {
-                Text("إزالة الانحراف اللوني")
+                Text(appSettings.t("إزالة الانحراف اللوني", "Remove chromatic aberration"))
                     .font(.subheadline)
                     .lineLimit(1)
             }
@@ -1849,7 +1861,7 @@ struct EditorView: View {
                 set: { value in
                     performChange { photo.edit.lensCorrection = value }
                 })) {
-                Text("تصحيح العدسة")
+                Text(appSettings.t("تصحيح العدسة", "Lens correction"))
                     .font(.subheadline)
                     .lineLimit(1)
             }
@@ -2365,6 +2377,8 @@ struct EditorView: View {
     private func loadCurrentPhoto() {
         stopRendering()
         dragSource = nil
+        noisePreview = nil
+        noiseFailed = false
         dragStart = nil
         isSliderDragging = false
         zoomScale = 1
@@ -2463,6 +2477,8 @@ struct EditorView: View {
         renderGeneration += 1
         renderTask?.cancel()
         renderWorkTask?.cancel()
+        noiseWork?.cancel()
+        noiseWork = nil
         livePassActive = false
     }
 
@@ -2488,8 +2504,13 @@ struct EditorView: View {
             guard let source = dragSource else { return }
             while isSliderDragging && !Task.isCancelled && renderGeneration == generation && photo.id == id {
                 let edit = photo.edit
+                let pair = noisePreview
                 let work = Task.detached(priority: .userInitiated) { () -> (UIImage?, HistogramData) in
-                    guard !Task.isCancelled, let frame = ImageEditor.renderInteractive(source, edit: edit)
+                    if edit.aiNoiseEnabled, let pair, pair.edit == ImageEditor.NoisePreview.key(edit) {
+                        return (pair.blend(edit.aiNoiseStrength, interactive: true), HistogramData())
+                    }
+                    let live = edit.aiNoiseEnabled ? AIDenoiseEngine.editWithoutTraditionalNoise(edit) : edit
+                    guard !Task.isCancelled, let frame = ImageEditor.renderInteractive(source, edit: live)
                     else { return (nil, HistogramData()) }
                     return (frame, HistogramData())
                 }
@@ -2499,16 +2520,42 @@ struct EditorView: View {
                       isSliderDragging, let frame = result.0 else { return }
                 rendered = frame // Refresh the histogram with the full render on release.
     #if DEBUG
-                if Self.recordingUITest && lastLiveEdit != edit {
+                if Self.recordingUITest && lastLiveEdit != edit && !samplePending && dragFrameCount < 2 {
                     lastLiveEdit = edit
-                    dragFrameCount += 1
-                    if dragFrameCount == 2 { print("Wasla UI: two live frames committed during touch") }
+                    samplePending = true
+                    captureLivePixels(generation: generation)
                 }
     #endif
                 if photo.edit == edit { return }
             }
         }
     }
+
+    #if DEBUG
+    // Only the synthetic UI-test session can sample the visible photo.
+    // Never save a window image. Compare a center crop after a display interval.
+    private func captureLivePixels(generation: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.055) {
+            guard generation == renderGeneration, isSliderDragging, Self.recordingUITest else { return }
+            samplePending = false
+            guard let window = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene }).compactMap({ $0.keyWindow }).first,
+                  !photoRect.isEmpty else { return }
+            let rect = photoRect.insetBy(dx: photoRect.width * 0.15, dy: photoRect.height * 0.23)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let renderer = UIGraphicsImageRenderer(size: rect.size, format: format)
+            var drawn = false
+            let image = renderer.image { ctx in
+                ctx.cgContext.translateBy(x: -rect.minX, y: -rect.minY)
+                drawn = window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+            }
+            guard drawn, isSliderDragging, let bytes = image.pngData(), bytes != liveSample else { return }
+            liveSample = bytes
+            dragFrameCount += 1
+        }
+    }
+    #endif
 
     private func rerender() {
         if isSliderDragging {
@@ -2526,6 +2573,42 @@ struct EditorView: View {
         }
         let edit = photo.edit
         let name = photo.fileName
+        if edit.aiNoiseEnabled {
+            let key = ImageEditor.NoisePreview.key(edit)
+            if noisePreview?.edit != key || noisePreview?.zoomed != zoomed { noisePreview = nil }
+            noiseFailed = false
+            renderTask = Task { @MainActor in
+                guard generation == renderGeneration, !Task.isCancelled else { return }
+                if noisePreview == nil {
+                    let work = Task.detached(priority: .userInitiated) {
+                        ImageEditor.prepareNoisePreview(data: data, edit: edit, zoomed: zoomed)
+                    }
+                    noiseWork = work
+                    let prepared = await work.value
+                    guard !Task.isCancelled, generation == renderGeneration else { return }
+                    noiseWork = nil
+                    noisePreview = prepared
+                }
+                guard let pair = noisePreview else {
+                    noiseFailed = true
+                    return
+                }
+                let work = Task.detached(priority: .userInitiated) { () -> (UIImage?, HistogramData) in
+                    let frame = pair.blend(edit.aiNoiseStrength, interactive: false)
+                    return (frame, frame.map { Self.histogram(from: $0) } ?? HistogramData())
+                }
+                renderWorkTask = work
+                let result = await work.value
+                guard !Task.isCancelled, generation == renderGeneration else { return }
+                if let image = result.0 {
+                    rendered = image
+                    histogram = result.1
+                } else { noiseFailed = true }
+            }
+            return
+        }
+        noisePreview = nil
+        noiseFailed = false
         if edit.isNeutral, original != nil, !zoomed {
             // وصفة محايدة: ناتج محرك التعديل هو الأصل نفسه
             // بايتًا ببايت (كل طبقاته محروسة بصفر/تعطيل)، فلا
@@ -2804,6 +2887,8 @@ struct EditorView: View {
                 let personKind = kind == .person || kind == .background
                 Button {
                     addMask(kind: kind)
+                    maskPanelTab = 1
+                    maskControlTab = kind == .brush ? 0 : 1
                 } label: {
                     VStack(spacing: 3) {
                         Image(systemName: kind.icon)

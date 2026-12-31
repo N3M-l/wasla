@@ -59,6 +59,52 @@ enum ImageEditor {
         return UIImage(cgImage: frame)
     }
 
+    // Compute the two endpoints once. During an AI-strength gesture only
+    // their mix changes. Use sRGB to match the model's byte-space blend.
+    struct NoisePreview: @unchecked Sendable {
+        let edit: EditSettings
+        let zoomed: Bool
+        let input: CGImage
+        let output: CGImage
+
+        static func key(_ edit: EditSettings) -> EditSettings {
+            var copy = AIDenoiseEngine.editWithoutTraditionalNoise(edit)
+            copy.aiNoiseStrength = 100
+            return copy
+        }
+
+        private static let mixer = CIContext(options: [
+            .workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            .cacheIntermediates: false
+        ])
+
+        func blend(_ amount: Double, interactive: Bool) -> UIImage? {
+            let start = CIImage(cgImage: input)
+            let end = CIImage(cgImage: output)
+            let scale = interactive ? min(1, 512 / max(start.extent.width, start.extent.height)) : 1
+            let transform = CGAffineTransform(scaleX: scale, y: scale)
+            let filter = CIFilter.dissolveTransition()
+            filter.inputImage = start.transformed(by: transform)
+            filter.targetImage = end.transformed(by: transform)
+            filter.time = Float(min(100, max(0, amount)) / 100)
+            guard let mixed = filter.outputImage,
+                  let frame = Self.mixer.createCGImage(mixed, from: mixed.extent) else { return nil }
+            return UIImage(cgImage: frame)
+        }
+    }
+
+    static func prepareNoisePreview(data: Data, edit: EditSettings, zoomed: Bool) -> NoisePreview? {
+        let key = NoisePreview.key(edit)
+        var clean = key
+        clean.aiNoiseEnabled = false
+        guard let source = renderPreview(data: data, edit: clean,
+                                         maxDimension: zoomed ? 3200 : 1600)?.cgImage,
+              !Task.isCancelled,
+              let output = AIDenoiseEngine.denoise(source, strength: 100)
+        else { return nil }
+        return NoisePreview(edit: key, zoomed: zoomed, input: source, output: output)
+    }
+
     static func renderPreview(data: Data, edit: EditSettings,
                               maxDimension: CGFloat = 1600,
                               forceFastNoise: Bool = false) -> UIImage? {

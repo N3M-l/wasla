@@ -17,7 +17,12 @@ enum EditorLabels {
         "تظليل الحواف":"Vignette","الحدة":"Sharpen","حفظ التفاصيل":"Detail",
         "نويز الإضاءة":"Luminance","نويز اللون":"Color","ضوضاء الإضاءة":"Luminance",
         "ضوضاء اللون":"Color","درجة اللون":"Hue","السطوع":"Luminance","القوة":"Strength",
-        "التوازن":"Balance","الاستقامة":"Straighten","الوسط":"Midtones"
+        "التوازن":"Balance","الاستقامة":"Straighten","الوسط":"Midtones","قوة نويز AI":"AI strength",
+        "بداية أفقية":"Start X","بداية عمودية":"Start Y","نهاية أفقية":"End X","نهاية عمودية":"End Y",
+        "نعومة التدرج":"Softness","نعومة الحافة":"Feather","حجم الفرشاة":"Brush size",
+        "مركز أفقي":"Center X","مركز عمودي":"Center Y","نصف قطر أفقي":"Radius X","نصف قطر عمودي":"Radius Y",
+        "الأقنعة":"Masks","التحكم":"Controls","قص وسجل":"Crop & log","الشكل":"Shape",
+        "التعديلات":"Adjustments","تقليل النويز":"Denoise"
     ]
     static func localized(_ key: String, _ locale: Locale) -> String {
         locale.language.languageCode?.identifier == "en" ? english[key] ?? key : key
@@ -263,6 +268,7 @@ struct HSLPanel: View {
 /// تدرج ظلال/وسط/إضاءات: اختيار المنطقة ثم درجة اللون وقوته،
 /// وتوازن يزيح نقطة الوسط.
 struct GradingPanel: View {
+    @Environment(\.locale) private var locale
     @Binding var grading: ColorGrading
     let onEditingChanged: (Bool) -> Void
     @State private var zone = "shadows"
@@ -323,7 +329,7 @@ struct GradingPanel: View {
         return Button {
             zone = id
         } label: {
-            Text(label)
+            Text(EditorLabels.localized(label, locale))
                 .font(.subheadline.weight(isSelected ? .semibold : .regular))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -338,6 +344,7 @@ struct GradingPanel: View {
         .buttonStyle(.plain)
         .foregroundStyle(isSelected ? WaslaTheme.accent
                                     : WaslaTheme.textPrimary)
+        .accessibilityIdentifier("editor-zone-\(id)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

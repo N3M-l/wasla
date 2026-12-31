@@ -20,6 +20,16 @@ enum UITestSeed {
                                 sessions: [SessionRecord]) -> UUID? {
         guard isRequested else { return nil }
         if let existing = sessions.first(where: { $0.name == sessionName }) {
+            if ProcessInfo.processInfo.arguments.contains("-wasla.resetChart"),
+               UserDefaults.standard.string(forKey: "wasla.qaSeedID") == existing.id.uuidString,
+               let rows = try? modelContext.fetch(FetchDescriptor<PhotoRecord>()),
+               let data = try? JSONEncoder().encode(EditSettings()),
+               let chart = rows.first(where: { $0.sessionID == existing.id && $0.fileName == "SEED0002.jpg" }),
+               rows.filter({ $0.sessionID == existing.id }).count == 18,
+               rows.filter({ $0.sessionID == existing.id }).allSatisfy({ $0.fileName.hasPrefix("SEED") }) {
+                chart.editJSON = data
+                try? modelContext.save()
+            }
             return existing.id
         }
         let session = SessionRecord(name: sessionName)
@@ -62,6 +72,7 @@ enum UITestSeed {
         }
         do {
             try modelContext.save()
+            UserDefaults.standard.set(session.id.uuidString, forKey: "wasla.qaSeedID")
             return session.id
         } catch {
             DiagnosticLog.shared.logError(

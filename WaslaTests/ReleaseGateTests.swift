@@ -76,14 +76,32 @@ final class ReleaseGateTests: XCTestCase {
         guard result.path == .rawOriginal else { throw XCTSkip("RAW_FALLBACK \(ext) \(result.path)") }
         let probe = try XCTUnwrap(RawEngine.probe(url: url))
         XCTAssertEqual(max(size.width, size.height), max(probe.nativeSize.width, probe.nativeSize.height), accuracy: 2)
-        if ext == "cr2" {
+        // Compare decoded content, not JPEG metadata or a changed filename.
+        var neutral = photo
+        neutral.edit = EditSettings()
+        let baseline = try ExportService.exportEditedDetailed(neutral)
+        defer { try? FileManager.default.removeItem(at: baseline.url) }
+        func pixels(_ file: URL) throws -> Data {
+            let thumb = try XCTUnwrap(ThumbnailImageCache.decode(data: Data(contentsOf: file), maxPixel: 256))
+            return try XCTUnwrap(thumb.pngData())
+        }
+        XCTAssertEqual(baseline.path, .rawOriginal)
+        let changed = try pixels(result.url)
+        let original = try pixels(baseline.url)
+        XCTAssertTrue(original != changed, "No exposure change in exported RAW")
+        if ext == "cr2" || ext == "cr3" {
             let frame = try RawEngine.render(url: url, edit: photo.edit).cgImage
             let denoised = try XCTUnwrap(AIDenoiseEngine.denoise(frame, strength: 75))
             XCTAssertEqual(denoised.width, frame.width)
+            XCTAssertEqual(denoised.height, frame.height)
+            let rect = CGRect(x: 256, y: 256, width: 1024, height: 1024)
+            let before = try XCTUnwrap(frame.cropping(to: rect))
+            let after = try XCTUnwrap(denoised.cropping(to: rect))
+            XCTAssertTrue(UIImage(cgImage: before).pngData() != UIImage(cgImage: after).pngData())
             for (label, image) in [("input", frame), ("output", denoised)] {
                 let crop = try XCTUnwrap(image.cropping(to: CGRect(x: 256, y: 256, width: 1024, height: 1024)))
                 let shot = XCTAttachment(image: UIImage(cgImage: crop))
-                shot.name = "NAF-\(label)"
+                shot.name = "NAF-\(ext)-\(label)"
                 shot.lifetime = .keepAlways
                 add(shot)
             }
