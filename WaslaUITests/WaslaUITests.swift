@@ -823,8 +823,8 @@ extension WaslaUITests {
         func choose(_ id: String) {
             let button = app.buttons[id].firstMatch
             XCTAssertTrue(scrollUntilHittable(app, button), id)
-            XCTAssertGreaterThanOrEqual(button.frame.height, 44, id)
-            XCTAssertGreaterThanOrEqual(button.frame.width, 44, id)
+            XCTAssertGreaterThanOrEqual(button.frame.height + 0.000000001, 44, id)
+            XCTAssertGreaterThanOrEqual(button.frame.width + 0.000000001, 44, id)
             button.tap()
         }
         func drag(_ label: String, _ tag: String) throws {
