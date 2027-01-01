@@ -62,6 +62,7 @@ struct EditorView: View {
     @State private var lastLiveEdit: EditSettings?
     @State private var liveSample: Data?
     @State private var photoRect: CGRect = .zero
+    @State private var gestureID = UUID()
     @State private var samplePending = false
     @State private var dragFrameCount = 0
     private static let recordingUITest = UITestSeed.isRequested
@@ -1675,8 +1676,9 @@ struct EditorView: View {
         if editing == isSliderDragging { return }
         if editing {
     #if DEBUG
-            lastLiveEdit = nil
-            liveSample = nil
+            gestureID = UUID()
+            lastLiveEdit = photo.edit
+            liveSample = Self.recordingUITest ? visiblePhotoPixels() : nil
             samplePending = false
             dragFrameCount = 0
     #endif
@@ -2521,9 +2523,8 @@ struct EditorView: View {
                 rendered = frame // Refresh the histogram with the full render on release.
     #if DEBUG
                 if Self.recordingUITest && lastLiveEdit != edit && !samplePending && dragFrameCount < 2 {
-                    lastLiveEdit = edit
                     samplePending = true
-                    captureLivePixels(generation: generation)
+                    captureLivePixels(gesture: gestureID, edit: edit)
                 }
     #endif
                 if photo.edit == edit { return }
@@ -2534,26 +2535,36 @@ struct EditorView: View {
     #if DEBUG
     // Only the synthetic UI-test session can sample the visible photo.
     // Never save a window image. Compare a center crop after a display interval.
-    private func captureLivePixels(generation: Int) {
+    private func captureLivePixels(gesture: UUID, edit: EditSettings) {
+        // Finishing a render and starting a new one can change renderGeneration
+        // within one drag. Only a new touch may invalidate a pending sample.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.055) {
-            guard generation == renderGeneration, isSliderDragging, Self.recordingUITest else { return }
-            samplePending = false
-            guard let window = UIApplication.shared.connectedScenes
-                .compactMap({ $0 as? UIWindowScene }).compactMap({ $0.keyWindow }).first,
-                  !photoRect.isEmpty else { return }
-            let rect = photoRect.insetBy(dx: photoRect.width * 0.15, dy: photoRect.height * 0.23)
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1
-            let renderer = UIGraphicsImageRenderer(size: rect.size, format: format)
-            var drawn = false
-            let image = renderer.image { ctx in
-                ctx.cgContext.translateBy(x: -rect.minX, y: -rect.minY)
-                drawn = window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
-            }
-            guard drawn, isSliderDragging, let bytes = image.pngData(), bytes != liveSample else { return }
+            guard gestureID == gesture else { return }
+            defer { samplePending = false }
+            guard isSliderDragging, Self.recordingUITest, let bytes = visiblePhotoPixels(),
+                  bytes != liveSample else { return }
+            lastLiveEdit = edit
             liveSample = bytes
             dragFrameCount += 1
         }
+    }
+
+    private func visiblePhotoPixels() -> Data? {
+        guard Self.recordingUITest, photo.fileName.hasPrefix("SEED"),
+              let window = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene }).compactMap({ $0.keyWindow }).first,
+              !photoRect.isEmpty else { return nil }
+        let rect = photoRect.insetBy(dx: photoRect.width * 0.15, dy: photoRect.height * 0.23)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: rect.size, format: format)
+        var drawn = false
+        let image = renderer.image { ctx in
+            ctx.cgContext.translateBy(x: -rect.minX, y: -rect.minY)
+            drawn = window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+        guard drawn, let pixels = image.cgImage?.dataProvider?.data else { return nil }
+        return pixels as Data
     }
     #endif
 
