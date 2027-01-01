@@ -22,7 +22,8 @@ for root in [app,pathlib.Path('Wasla')]:
 print('secret indicators (limited patterns)',hits)
 if '--before' in sys.argv: sys.exit(0)
 assert not hits and not seed and symbols<30000 and strsize<2000000
-assert p['CFBundleIdentifier']=='com.numan.wasla' and p['CFBundleVersion']=='15'
+expected=re.search(r'CURRENT_PROJECT_VERSION:\s*"?(\d+)"?',pathlib.Path('project.yml').read_text()).group(1)
+assert p['CFBundleIdentifier']=='com.numan.wasla' and p['CFBundleVersion']==expected,(p['CFBundleVersion'],expected)
 assert 'NSCameraUsageDescription' not in p and not p.get('UIFileSharingEnabled')
 assert p['NSAppTransportSecurity']=={'NSAllowsLocalNetworking':True}
 assert p.get('ITSAppUsesNonExemptEncryption') is False and 'Bluetooth'.encode() not in bin
