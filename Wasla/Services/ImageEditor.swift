@@ -398,7 +398,16 @@ enum ImageEditor {
         // تسوية الأفق
         if e.straighten != 0 {
             let rad = CGFloat(e.straighten * .pi / 180)
-            image = image.transformed(by: CGAffineTransform(rotationAngle: rad))
+            let box = image.extent
+            if box.width > 0 && box.height > 0 {
+                let fit = CropGeometry.straightenInscribedScale(
+                    angleDegrees: e.straighten, aspect: Double(box.width / box.height))
+                let zoom = CGFloat(1 / fit)
+                let transform = CGAffineTransform(translationX: box.midX, y: box.midY)
+                    .rotated(by: rad).scaledBy(x: zoom, y: zoom)
+                    .translatedBy(x: -box.midX, y: -box.midY)
+                image = image.clampedToExtent().transformed(by: transform).cropped(to: box)
+            }
         }
         // إزالة النويز (إضاءة ولون، وضعان) قبل الحدة — NoiseEngine
         if options.includeNoise {

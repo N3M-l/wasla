@@ -160,8 +160,7 @@ struct EditorView: View {
     @State private var maskPage = 0
     @State private var maskPanelTab = 0
     @State private var maskControlTab = 0
-    @State private var pendingAuto: SmartAnalysis?
-    @State private var showAutoReview = false
+    @State private var autoGeneration = UUID()
 
     init(photo: PhotoItem,
          filmstrip: [EditorFilmstripItem] = [],
@@ -335,11 +334,6 @@ struct EditorView: View {
                         selectedMaskID = photo.edit.masks.first?.id
                     }
                 }
-            }
-        }
-        .sheet(isPresented: $showAutoReview) {
-            if let pending = pendingAuto {
-                autoReviewSheet(pending)
             }
         }
         .sheet(isPresented: $showPixelPreview) {
@@ -1376,13 +1370,16 @@ struct EditorView: View {
     private var sectionTabs: some View {
         Group {
             if isCompact {
-                ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    autoTab
+                    ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 14) {
                         ForEach([Section.light, .color, .effects, .detail, .optics, .curve, .noise]) { item in
                             sectionTab(item)
                         }
                     }
                     .padding(.horizontal, 14)
+                    }
                 }
             } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 4), spacing: 0) {
@@ -1399,9 +1396,9 @@ struct EditorView: View {
             runAuto()
         } label: {
             VStack(spacing: 3) {
-                Image(systemName: "wand.and.stars")
-                    .font(.system(size: 18))
-                Text(appSettings.t("تلقائي", "Auto"))
+                if isAnalyzing { ProgressView().controlSize(.small) }
+                else { Image(systemName: "wand.and.stars").font(.system(size: 16)) }
+                Text(appSettings.t("أوتو", "Auto"))
                     .font(.caption2)
                     .lineLimit(1)
             }
@@ -1411,10 +1408,12 @@ struct EditorView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(WaslaTheme.textSecondary)
+        .foregroundStyle(WaslaTheme.accent)
+        .background(WaslaTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10))
         .disabled(photo.previewData == nil || isAnalyzing)
         .accessibilityIdentifier("editor-auto")
-        .accessibilityLabel("تلقائي — إضاءة ولون ونويز")
+        .accessibilityLabel(appSettings.t("أوتو، الإضاءة والألوان والنويز والميلان", "Auto light, color, denoise and level"))
+        .accessibilityValue(isAnalyzing ? "busy" : (photo.appliedPresetName == "أوتو" ? "applied" : "ready"))
     }
 
     private func sectionTab(_ item: Section) -> some View {
@@ -1893,9 +1892,30 @@ struct EditorView: View {
 
     private var presetPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            panelTabBar(["فلاتر جاهزة", "بريستاتي"],
-                        selection: $presetPanelTab)
+            panelTabBar([appSettings.t("الإضاءة", "Lighting"), appSettings.t("جاهزة", "Built-in"),
+                         appSettings.t("بريستاتي", "My presets")], selection: $presetPanelTab)
             if presetPanelTab == 0 {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                    ForEach(LightingLook.allCases) { look in
+                        let selected = photo.appliedPresetName == look.labels.0
+                        Button { runAuto(look: look) } label: {
+                            VStack(spacing: 5) {
+                                Image(systemName: look.labels.2).font(.system(size: 18))
+                                Text(appSettings.t(look.labels.0, look.labels.1)).font(.caption)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 58)
+                            .foregroundStyle(selected ? WaslaTheme.accent : WaslaTheme.textPrimary)
+                            .background(selected ? WaslaTheme.accentSoft : WaslaTheme.background,
+                                        in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("lighting-" + look.rawValue)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .disabled(isAnalyzing || photo.previewData == nil)
+                    }
+                }
+                if isAnalyzing { ProgressView().controlSize(.small) }
+            } else if presetPanelTab == 1 {
                 let pageSize = 9
                 let pageCount = max(1, (PresetLibrary.all.count
                                         + pageSize - 1) / pageSize)
@@ -2391,6 +2411,9 @@ struct EditorView: View {
     /// تجهيز الصورة الحالية: أصل قبل/بعد، EXIF حقيقي من الملف،
     /// ثم رسم المعاينة المعدّلة.
     private func loadCurrentPhoto() {
+        autoTask?.cancel()
+        autoGeneration = UUID()
+        isAnalyzing = false
         stopRendering()
         dragSource = nil
         noisePreview = nil
@@ -2684,101 +2707,31 @@ struct EditorView: View {
         }
     }
 
-    /// أوتو المرحلة 07: تحليل ذكي كامل ثم مراجعة نتائج بثقة
-    /// قبل التطبيق — لا تطبيق صامت، والتراجع متاح بعد التطبيق.
-    private func runAuto() {
-        guard let data = photo.previewData else { return }
+    private func runAuto(look: LightingLook? = nil) {
+        guard let data = previewSourceData ?? photo.previewData, !isSliderDragging else { return }
         autoTask?.cancel()
+        let token = UUID()
+        autoGeneration = token
+        let id = photo.id
+        let baseline = currentSnapshot
+        let iso = photo.iso ?? exif?.iso
         isAnalyzing = true
-        let iso = photo.iso
         autoTask = Task { @MainActor in
-            let analysis = await Task.detached(
-                priority: .userInitiated) {
-                VisionSmartAnalyzer.analyze(data: data, iso: iso)
+            let result = await Task.detached(priority: .userInitiated) {
+                AutoEnhance.recipe(data: data, iso: iso, current: baseline.edit, look: look)
             }.value
+            guard !Task.isCancelled, autoGeneration == token, photo.id == id else { return }
             isAnalyzing = false
-            guard !Task.isCancelled, let analysis else { return }
-            pendingAuto = analysis
-            showAutoReview = true
-        }
-    }
-
-    private func autoReviewSheet(_ analysis: SmartAnalysis)
-        -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("مراجعة الأوتو الذكي")
-                .font(.headline)
-                .lineLimit(1)
-            Text("ثقة القرار \(Int((analysis.autoConfidence * 100).rounded()))٪ — درجة جودة \(Int(analysis.qualityScore.rounded())) من 100")
-                .font(.subheadline)
-                .foregroundStyle(WaslaTheme.textSecondary)
-                .lineLimit(2)
-            if analysis.findings.isEmpty {
-                Text("لا ملاحظات: إضاءة ولون وحدة ضمن الحدود")
-                    .font(.subheadline)
-                    .foregroundStyle(WaslaTheme.textSecondary)
-            } else {
-                ForEach(analysis.findings) { finding in
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(WaslaTheme.warning)
-                        Text("\(finding.kind.rawValue) — ثقة \(Int((finding.confidence * 100).rounded()))٪")
-                            .font(.subheadline)
-                            .lineLimit(1)
-                    }
-                }
+            guard currentSnapshot == baseline, !isSliderDragging else { return }
+            guard let result else {
+                errorMessage = appSettings.t("تعذّر تحليل الصورة، لم تتغير التعديلات.", "Analysis failed. Edits are unchanged.")
+                return
             }
-            Text(photo.iso == nil
-                 ? "يشمل نويزًا مقدّرًا من تحليل الصورة لعدم وجود ISO. يُطبق على الوصفة فقط، الأصل لا يُمس، والتراجع متاح."
-                 : "يشمل نويزًا حسب ISO الصورة. يُطبق على الوصفة فقط، الأصل لا يُمس، والتراجع متاح.")
-                .font(.caption)
-                .foregroundStyle(WaslaTheme.textSecondary)
-            HStack(spacing: 10) {
-                Button("إلغاء", role: .cancel) {
-                    showAutoReview = false
-                    pendingAuto = nil
-                }
-                .font(.subheadline)
-                .frame(minWidth: 44, minHeight: 44)
-                Spacer(minLength: 4)
-                Button {
-                    performChange {
-                        // قناع اللاعب وقص المستخدم الحاليان لا
-                        // يدهسهما الأوتو
-                        var edit = analysis.suggestedEdit
-                        edit.maskEnabled = photo.edit.maskEnabled
-                        edit.maskInverted = photo.edit.maskInverted
-                        edit.maskExposure = photo.edit.maskExposure
-                        edit.maskShadows = photo.edit.maskShadows
-                        edit.maskClarity = photo.edit.maskClarity
-                        edit.maskBackgroundNoise =
-                            photo.edit.maskBackgroundNoise
-                        edit.masks = photo.edit.masks
-                        edit.crop = photo.edit.crop
-                        photo.edit = edit
-                        photo.appliedPresetName = "أوتو ذكي"
-                    }
-                    showAutoReview = false
-                    pendingAuto = nil
-                } label: {
-                    Text("تطبيق الأوتو")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 44)
-                        .background(WaslaTheme.accent,
-                                    in: RoundedRectangle(cornerRadius: 10))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("editor-auto-apply")
+            performChange {
+                photo.edit = result
+                photo.appliedPresetName = look?.labels.0 ?? "أوتو"
             }
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .waslaScreen()
-        .presentationDetents([.medium])
     }
 
     // MARK: - الأقنعة المتعددة وقناع اللاعب القديم

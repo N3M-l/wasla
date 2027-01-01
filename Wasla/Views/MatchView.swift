@@ -23,6 +23,17 @@ struct MatchView: View {
     @Query(sort: \PhotoRecord.importedAt) private var allRecords: [PhotoRecord]
     @AppStorage("wasla.lastSessionID") private var lastSessionID = ""
 
+    @Environment(\.locale) private var displayLocale
+    private var englishUI: Bool { displayLocale.language.languageCode?.identifier == "en" }
+    private struct AutoUndoItem {
+        let before: Data
+        let name: String?
+        let verification: String
+        let after: Data
+        let appliedName: String
+    }
+    @State private var autoUndo: [UUID: AutoUndoItem] = [:]
+    @State private var undoSession = ""
     @State private var selection: Set<UUID> = []
     @State private var isSelecting = false
     @State private var thumbnails: [UUID: Data] = [:]
@@ -129,6 +140,16 @@ struct MatchView: View {
                     busyBar
                 } else if let statusMessage {
                     statusBar(statusMessage)
+                }
+                if !isBusy && !autoUndo.isEmpty && undoSession == lastSessionID {
+                    Button { undoAutomaticBatch() } label: {
+                        Label((englishUI ? "Undo last Auto batch" : "تراجع عن آخر دفعة أوتو") + " (\(autoUndo.count))",
+                              systemImage: "arrow.uturn.backward")
+                            .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .foregroundStyle(WaslaTheme.accent)
+                    .background(WaslaTheme.panel)
+                    .accessibilityIdentifier("match-undo-auto")
                 }
                 if isSelecting || !selection.isEmpty {
                     selectionBar
@@ -579,6 +600,13 @@ struct MatchView: View {
                     .accessibilityLabel("\(selection.count) صورة محددة")
                 Spacer(minLength: 4)
                 Menu {
+                    Section(englishUI ? "Adaptive lighting" : "إضاءة حسب كل صورة") {
+                        ForEach(LightingLook.allCases) { look in
+                            Button { applyAutoToSelection(look: look) } label: {
+                                Label(englishUI ? look.labels.1 : look.labels.0, systemImage: look.labels.2)
+                            }
+                        }
+                    }
                     ForEach(PresetLibrary.all) { preset in
                         Button(preset.name) { applyPresetToSelection(preset) }
                     }
@@ -621,8 +649,7 @@ struct MatchView: View {
                 .accessibilityIdentifier("match-noise-iso")
                 .accessibilityLabel("نويز جماعي: تقليدي تلقائي أو AI محلي، كل صورة حسب ISO أو تحليلها")
                 Button { applyAutoToSelection() } label: {
-                    selectionLabel(isCompact ? "تلقائي للكل"
-                                             : "تعديل تلقائي للكل",
+                    selectionLabel(englishUI ? "Auto selection" : "أوتو للكل",
                                    icon: "sparkles")
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
@@ -632,7 +659,7 @@ struct MatchView: View {
                 .foregroundStyle(WaslaTheme.accent)
                 .disabled(selection.isEmpty || isBusy)
                 .accessibilityIdentifier("match-auto-all")
-                .accessibilityLabel("تعديل تلقائي للكل: كل صورة محددة تتعدل حسب الإعدادات المناسبة لها")
+                .accessibilityLabel(englishUI ? "Auto for each selected photo" : "أوتو لكل صورة محددة مع تسوية الأفق")
                 Button { showPasteGroups = true } label: {
                     selectionLabel("لصق", icon: "doc.on.clipboard")
                         .font(.subheadline)
@@ -1432,56 +1459,99 @@ struct MatchView: View {
         }
     }
 
-    private func applyAutoToSelection() {
-        let generation = beginOperation()
+    private func applyAutoToSelection(look: LightingLook? = nil) {
         let targets = selectedRecords()
+        guard !targets.isEmpty, !isBusy else { return }
+        let generation = beginOperation()
+        let session = lastSessionID
+        let title = look?.labels.0 ?? "أوتو"
         operationTask = Task { @MainActor in
+            defer { finishOperation(generation: generation) }
             var tally = OperationTally()
+            var started = false
             for (index, record) in targets.enumerated() {
-                guard isCurrent(generation) else { return }
-                progressText = "تعديل تلقائي: \(index + 1) من \(targets.count)"
+                guard isCurrent(generation), lastSessionID == session else { return }
+                progressText = "\(title) · \(index + 1) / \(targets.count)"
                 let id = record.id, path = record.relativePath
                 let format = record.format, iso = record.iso
-                let currentEdit = record.edit
-                let outcome = await Task.detached(priority: .userInitiated) { () -> (EditSettings, Data?)? in
-                    guard let preview = Self.loadPreview(recordID: id, relativePath: path, format: format)
-                    else { return nil }
-                    // كل صورة بإعداداتها المناسبة لها وحدها:
-                    // تحليل إضاءة/لون + نويز ISO/تحليلها،
-                    // لا نسخ وصفة صورة على الباقي. قصّ المصور
-                    // وقناعه الحاليان لا يُدهسان.
-                    var edit = AutoEnhance.analyze(data: preview, iso: iso)
-                    edit.crop = currentEdit.crop
-                    edit.maskEnabled = currentEdit.maskEnabled
-                    edit.maskInverted = currentEdit.maskInverted
-                    edit.maskExposure = currentEdit.maskExposure
-                    edit.maskShadows = currentEdit.maskShadows
-                    edit.maskClarity = currentEdit.maskClarity
-                    edit.maskBackgroundNoise =
-                        currentEdit.maskBackgroundNoise
-                    edit.masks = currentEdit.masks
-                    return (edit, ImageEditor.thumbnailData(data: preview, edit: edit))
-                }.value
-                guard isCurrent(generation) else { return }
-                guard let outcome else {
+                let before = record.editJSON
+                let oldName = record.appliedPresetName, oldVerification = record.verificationRaw
+                guard let current = try? JSONDecoder().decode(EditSettings.self, from: before) else {
                     tally.recordSkipped()
                     continue
                 }
-                record.edit = outcome.0
-                record.appliedPresetName = "تعديل تلقائي"
-                record.verificationRaw = (outcome.1 != nil
-                    ? PhotoItem.Verification.ok : .needsReview).rawValue
-                if let thumbnail = outcome.1 {
-                    setThumbnail(id: record.id, data: thumbnail)
-                    writeThumbnailCache(id: record.id, data: thumbnail)
-                    tally.recordSuccess()
-                } else {
-                    tally.recordFailure()
+                let result = await Task.detached(priority: .userInitiated) { () -> (Data, Data)? in
+                    autoreleasepool {
+                        guard let data = Self.loadPreview(recordID: id, relativePath: path, format: format),
+                              let edit = AutoEnhance.recipe(data: data, iso: iso, current: current, look: look),
+                              let encoded = try? JSONEncoder().encode(edit),
+                              let thumbnail = ImageEditor.thumbnailData(data: data, edit: edit) else { return nil }
+                        return (encoded, thumbnail)
+                    }
+                }.value
+                guard isCurrent(generation), lastSessionID == session else { return }
+                guard let result, !record.isTrashed, record.editJSON == before,
+                      record.appliedPresetName == oldName else { tally.recordSkipped(); continue }
+                record.editJSON = result.0
+                record.appliedPresetName = title
+                record.verificationRaw = PhotoItem.Verification.ok.rawValue
+                guard saveContext() else {
+                    record.editJSON = before
+                    record.appliedPresetName = oldName
+                    record.verificationRaw = oldVerification
+                    return
                 }
-                _ = saveContext()
+                if !started { autoUndo.removeAll(); undoSession = session; started = true }
+                autoUndo[id] = AutoUndoItem(before: before, name: oldName, verification: oldVerification,
+                                           after: result.0, appliedName: title)
+                setThumbnail(id: id, data: result.1)
+                writeThumbnailCache(id: id, data: result.1)
+                tally.recordSuccess()
             }
-            statusMessage = tally.summary(action: "التعديل التلقائي للكل")
-            finishOperation(generation: generation)
+            statusMessage = tally.summary(action: title)
+        }
+    }
+
+    private func undoAutomaticBatch() {
+        guard !isBusy, lastSessionID == undoSession else { return }
+        let targets = activeRecords.filter { autoUndo[$0.id] != nil }
+        let generation = beginOperation()
+        operationTask = Task { @MainActor in
+            defer { finishOperation(generation: generation) }
+            var tally = OperationTally()
+            for record in targets {
+                guard isCurrent(generation), lastSessionID == undoSession else { return }
+                let id = record.id, path = record.relativePath, format = record.format
+                guard let item = autoUndo[id], record.editJSON == item.after,
+                      record.appliedPresetName == item.appliedName,
+                      let edit = try? JSONDecoder().decode(EditSettings.self, from: item.before)
+                else { autoUndo[id] = nil; tally.recordSkipped(); continue }
+                let thumbnail = await Task.detached(priority: .userInitiated) {
+                    Self.loadPreview(recordID: id, relativePath: path, format: format)
+                        .flatMap { ImageEditor.thumbnailData(data: $0, edit: edit) }
+                }.value
+                guard isCurrent(generation), lastSessionID == undoSession else { return }
+                guard let thumbnail, record.editJSON == item.after,
+                      record.appliedPresetName == item.appliedName, !record.isTrashed else {
+                    tally.recordSkipped()
+                    continue
+                }
+                let verification = record.verificationRaw
+                record.editJSON = item.before
+                record.appliedPresetName = item.name
+                record.verificationRaw = item.verification
+                guard saveContext() else {
+                    record.editJSON = item.after
+                    record.appliedPresetName = item.appliedName
+                    record.verificationRaw = verification
+                    return
+                }
+                setThumbnail(id: id, data: thumbnail)
+                writeThumbnailCache(id: id, data: thumbnail)
+                autoUndo[id] = nil
+                tally.recordSuccess()
+            }
+            statusMessage = tally.summary(action: englishUI ? "Undo Auto" : "تراجع أوتو")
         }
     }
 

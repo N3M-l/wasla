@@ -745,6 +745,69 @@ extension WaslaUITests {
         return try XCTUnwrap(UIImage(cgImage: core).pngData())
     }
 
+    func testOneTapAutoAndLighting() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo", "-wasla.resetChart", "-wasla.language", "ar"]
+        app.launch()
+        let cell = app.buttons["match-photo-SEED0002.jpg"].firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 15))
+        cell.tap()
+        let auto = app.buttons["editor-auto"].firstMatch
+        XCTAssertTrue(auto.waitForExistence(timeout: 12))
+        XCTAssertTrue(auto.isHittable)
+        XCTAssertGreaterThanOrEqual(auto.frame.height, 44)
+        let before = try canvasPixels(app)
+        let exposure = app.sliders["editor-slider"].firstMatch
+        let initial = exposure.value as? String
+        auto.tap()
+        func waitFor(_ element: XCUIElement, _ condition: String) {
+            let predicate = NSPredicate(format: condition)
+            let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 20), .completed)
+        }
+        waitFor(auto, "value == 'applied'")
+        XCTAssertNotEqual(initial, exposure.value as? String)
+        let adjusted = try canvasPixels(app)
+        XCTAssertTrue(before != adjusted)
+        attachScreenshot(of: app, name: "auto-applied")
+        app.buttons["editor-undo"].firstMatch.tap()
+        XCTAssertEqual(initial, exposure.value as? String)
+        app.buttons["أنماط"].firstMatch.tap()
+        var last = try canvasPixels(app)
+        for name in ["night","morning","afternoon","sunset","cool","warm"] {
+            let button = app.buttons["lighting-" + name].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            XCTAssertTrue(button.isHittable, name)
+            button.tap()
+            waitFor(button, "selected == true")
+            let pixels = try canvasPixels(app)
+            XCTAssertTrue(pixels != last, name)
+            last = pixels
+            attachScreenshot(of: app, name: "lighting-" + name)
+        }
+    }
+
+    func testAutoSelectionUndo() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo", "-wasla.language", "ar"]
+        app.launch()
+        let select = app.buttons["match-select"].firstMatch
+        XCTAssertTrue(select.waitForExistence(timeout: 15))
+        select.tap()
+        app.buttons["match-select-all"].firstMatch.tap()
+        let action = app.buttons["match-auto-all"].firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout: 6))
+        action.tap()
+        let undo = app.buttons["match-undo-auto"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 120))
+        XCTAssertTrue(undo.label.contains("18"), undo.label)
+        attachScreenshot(of: app, name: "auto-selection")
+        undo.tap()
+        let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: action)
+        XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 120), .completed)
+        XCTAssertFalse(undo.exists)
+    }
+
     func testExposureAndMixerMatrix() throws {
         defer { XCUIDevice.shared.orientation = .portrait }
         for lang in ["ar", "en"] {

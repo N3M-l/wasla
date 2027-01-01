@@ -1,9 +1,53 @@
 import UIKit
+import CoreImage
 import XCTest
 import Network
 @testable import Wasla
 
 final class ReleaseGateTests: XCTestCase {
+    func testAutomaticDevelopment() throws {
+        XCTAssertNil(AutoEnhance.acceptedAngle(degrees: 2, confidence: 0.1))
+        XCTAssertNil(AutoEnhance.acceptedAngle(degrees: 12, confidence: 1))
+        XCTAssertEqual(AutoEnhance.acceptedAngle(degrees: -3, confidence: 0.95), -3)
+        let box = CGRect(x: 0, y: 0, width: 480, height: 320)
+        let image = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: box)
+        for angle in [-8.0, 3.5, 8.0] {
+            var e = EditSettings()
+            e.straighten = angle
+            let result = ImageEditor.apply(e, to: image)
+            XCTAssertEqual(result.extent, box)
+            let cg = try XCTUnwrap(ImageEditor.context.createCGImage(result, from: box))
+            let bytes = try XCTUnwrap(UIImage(cgImage: cg).pngData())
+            let decoded = try XCTUnwrap(VisionSmartAnalyzer.downscaledImage(data: bytes, maxPixel: 480))
+            XCTAssertGreaterThan(VisionSmartAnalyzer.stats(from: decoded).meanGreen, 0.995)
+        }
+        func sample(_ gray: CGFloat) -> Data {
+            UIGraphicsImageRenderer(size: box.size).jpegData(withCompressionQuality: 0.95) { ctx in
+                ctx.cgContext.setFillColor(gray: gray, alpha: 1)
+                ctx.cgContext.fill(box)
+            }
+        }
+        var prior = EditSettings()
+        prior.straighten = 1.25
+        prior.lensCorrection = true
+        prior.maskExposure = 0.75
+        let dark = sample(0.18)
+        let a = try XCTUnwrap(AutoEnhance.recipe(data: dark, iso: 6400, current: prior))
+        let b = try XCTUnwrap(AutoEnhance.recipe(data: sample(0.85), iso: 100, current: prior))
+        XCTAssertGreaterThan(a.exposure, b.exposure)
+        XCTAssertGreaterThan(a.noiseReduction, b.noiseReduction)
+        XCTAssertEqual(a.maskExposure, prior.maskExposure)
+        XCTAssertTrue(a.lensCorrection)
+        XCTAssertEqual(a.straighten, prior.straighten)
+        XCTAssertNil(AutoEnhance.recipe(data: Data(), iso: nil, current: prior))
+        let looks = LightingLook.allCases.map { $0.apply(to: a) }
+        XCTAssertEqual(looks.count, 6)
+        for (index, look) in looks.enumerated() {
+            XCTAssertFalse(looks.prefix(index).contains(look))
+            XCTAssertEqual(look.straighten, a.straighten)
+        }
+    }
+
     func testOverlapContinuity() {
         let ramp = (0..<32).map { AIDenoiseEngine.mix(0, 255, offset: $0) }
         XCTAssertEqual(ramp.first, 0)
