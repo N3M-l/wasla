@@ -87,6 +87,14 @@ struct EditorView: View {
     @State private var diagLog = DiagGestureLog()
     @State private var diagLogText = ""
     private static let recordingUITest = UITestSeed.isRequested
+    #if DEBUG
+    /// حقول قيم التحرير في سجل التشخيص (بناء 17: أضيف hi/gsh
+    /// لالتقاط Highlights وقوة تدرج الظلال الفاشلتين في #113).
+    private static func diagFields(_ edit: EditSettings) -> String {
+        func f(_ v: Double) -> String { String(format: "%.3f", v) }
+        return "exp=\(f(edit.exposure)) con=\(f(edit.contrast)) hi=\(f(edit.highlights)) gsh=\(f(edit.grading.shadows.strength))"
+    }
+    #endif
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -302,7 +310,14 @@ struct EditorView: View {
                 copiedSnapshot = EditSnapshot(edit: stored, presetName: nil)
             }
         }
-        .onChange(of: photo.edit) { rerender() }
+        .onChange(of: photo.edit) { _, newEdit in
+            #if DEBUG
+            if Self.recordingUITest && isSliderDragging {
+                diagLog.record("value", Self.diagFields(newEdit))
+            }
+            #endif
+            rerender()
+        }
         .onDisappear {
             stopRendering()
             autoTask?.cancel()
@@ -1696,11 +1711,6 @@ struct EditorView: View {
                            var changed = photo
                            changed.edit[keyPath: keyPath] = value
                            photo = changed
-                           #if DEBUG
-                           if Self.recordingUITest && isSliderDragging {
-                               diagLog.record("value", "exp=\(String(format: "%.3f", changed.edit.exposure)) con=\(String(format: "%.3f", changed.edit.contrast))")
-                           }
-                           #endif
                            if isSliderDragging { renderDrag() }
                        }),
                        range: range, gradient: gradient, resetValue: resetValue,
@@ -1718,7 +1728,9 @@ struct EditorView: View {
             if Self.recordingUITest {
                 diagLog.begin(gesture: gestureID,
                               exposure: photo.edit.exposure,
-                              contrast: photo.edit.contrast)
+                              contrast: photo.edit.contrast,
+                              highlights: photo.edit.highlights,
+                              gradingShadowsStrength: photo.edit.grading.shadows.strength)
             }
             lastLiveEdit = photo.edit
             liveSample = Self.recordingUITest ? visiblePhotoPixels() : nil
@@ -2590,7 +2602,7 @@ struct EditorView: View {
                 let edit = photo.edit
                 #if DEBUG
                 if Self.recordingUITest {
-                    diagLog.record("renderStart", "exp=\(String(format: "%.3f", edit.exposure)) con=\(String(format: "%.3f", edit.contrast))")
+                    diagLog.record("renderStart", Self.diagFields(edit))
                 }
                 #endif
                 let pair = noisePreview
@@ -2610,7 +2622,7 @@ struct EditorView: View {
                 rendered = frame // Refresh the histogram with the full render on release.
     #if DEBUG
                 if Self.recordingUITest {
-                    diagLog.record("renderDone", "exp=\(String(format: "%.3f", edit.exposure)) con=\(String(format: "%.3f", edit.contrast)) size=\(Int(frame.size.width))x\(Int(frame.size.height))")
+                    diagLog.record("renderDone", "\(Self.diagFields(edit)) size=\(Int(frame.size.width))x\(Int(frame.size.height))")
                     if let cg = frame.cgImage, let bytes = cg.dataProvider?.data {
                         let data = bytes as Data
                         let log = diagLog
