@@ -1003,7 +1003,33 @@ extension WaslaUITests {
                        withVelocity: XCUIGestureVelocity(rawValue: 70), thenHoldForDuration: 0.55)
             attachScreenshot(of: app, name: "studio-" + tag)
             XCTAssertNotEqual(old, slider.value as? String, tag)
-            XCTAssertTrue(app.descendants(matching: .any)["editor-live-frames-ready"].firstMatch.waitForExistence(timeout: 3), tag)
+            // بناء تشخيصي 18 (قرار الفريق بعد #114): العطل لم
+            // يتكرر في التسلسل المعزول، فنلتقطه داخل الاختبارين
+            // الأصليين studio/grading دون تغيير تسلسلهما أو
+            // إيماءاتهما أو مهلة الجاهزية أو تأكيداتهما. نقيس
+            // الانتظار الأصلي أولًا، ثم نستخرج سجل الإيماءة
+            // المحفوظ ونطبعه قبل التأكيد الذي يوقف الاختبار،
+            // حتى تصل الأدلة حتى عند فشل الجاهزية.
+            let ready = app.descendants(matching: .any)["editor-live-frames-ready"].firstMatch.waitForExistence(timeout: 3)
+            if group == "studio" || group == "grading" {
+                let diag = app.descendants(matching: .any)["editor-diag-log"].firstMatch
+                var log = diag.value as? String ?? ""
+                let deadline = Date().addingTimeInterval(5)
+                while !(log.contains("DIAG16 gesture=") && log.contains(" end counter=")) && Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.2)
+                    log = diag.value as? String ?? ""
+                }
+                let diagTag = "diag18-\(group)-\(tag)"
+                let attachment = XCTAttachment(string: log)
+                attachment.name = diagTag
+                attachment.lifetime = .keepAlways
+                add(attachment)
+                print("DIAG18_RESULT group=\(group) tag=\(tag) label=\(label) device=\(UIDevice.current.model) os=\(UIDevice.current.systemVersion) readiness=\(ready)")
+                for line in log.split(separator: "\n") {
+                    print("DIAG16_LOG \(diagTag) \(line)")
+                }
+            }
+            XCTAssertTrue(ready, tag)
             let after = try canvasPixels(app)
             XCTAssertTrue(pixels != after, tag)
         }
