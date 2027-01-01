@@ -876,6 +876,72 @@ extension WaslaUITests {
         }
     }
 
+    /// بناء تشخيصي 16: عشر محاولات Exposure ثم Contrast على كل
+    /// محاكي، مع إرفاق سجل الإيماءة المترابط لكل سحبة حتى عند
+    /// غياب مؤشر الجاهزية. لا يفرض نجاح المؤشر؛ يفرض وجود
+    /// السجل وسلامته وتغيّر القيمة، ويطبع النتيجة للتصنيف.
+    func testDiagExposureContrast10() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo", "-wasla.resetChart", "-wasla.language", "en", "-wasla.appearance", "dark"]
+        app.launch()
+        defer { app.terminate() }
+        let cell = app.buttons["match-photo-SEED0002.jpg"].firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 15))
+        cell.tap()
+        XCTAssertTrue(app.buttons["editor-back"].firstMatch.waitForExistence(timeout: 12))
+        let light = app.buttons["editor-section-light"].firstMatch
+        XCTAssertTrue(light.waitForExistence(timeout: 5))
+        light.tap()
+
+        func dragAndCollect(_ label: String, iteration: Int, toHigh: Bool) throws {
+            let slider = app.sliders.matching(NSPredicate(format: "label == %@", label)).firstMatch
+            XCTAssertTrue(slider.waitForExistence(timeout: 5), label)
+            let panel = app.scrollViews.containing(.slider, identifier: "editor-slider").firstMatch
+            for _ in 0..<6 {
+                if safelyHittable(app, slider) && (!panel.exists || panel.frame.insetBy(dx: -1, dy: -1).contains(slider.frame)) { break }
+                guard panel.exists else { break }
+                let up = slider.frame.midY > panel.frame.midY
+                panel.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: up ? 0.80 : 0.20))
+                    .press(forDuration: 0.05, thenDragTo: panel.coordinate(withNormalizedOffset:
+                        CGVector(dx: 0.08, dy: up ? 0.31 : 0.69)), withVelocity: .slow, thenHoldForDuration: 0.15)
+            }
+            XCTAssertTrue(safelyHittable(app, slider), label)
+            let old = try XCTUnwrap(slider.value as? String)
+            let diag = app.descendants(matching: .any)["editor-diag-log"].firstMatch
+            let oldLog = diag.value as? String ?? ""
+            let target: CGFloat = toHigh ? 0.78 : 0.22
+            slider.coordinate(withNormalizedOffset: CGVector(dx: toHigh ? 0.19 : 0.81, dy: 0.50))
+                .press(forDuration: 0.12, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: target, dy: 0.50)),
+                       withVelocity: XCUIGestureVelocity(rawValue: 70), thenHoldForDuration: 0.55)
+            XCTAssertNotEqual(old, slider.value as? String, label)
+            let ready = app.descendants(matching: .any)["editor-live-frames-ready"].firstMatch
+                .waitForExistence(timeout: 3)
+            // السجل يُختم عند انتهاء السحب؛ انتظر تغيّره عن السابق.
+            var log = diag.value as? String ?? ""
+            let deadline = Date().addingTimeInterval(5)
+            while (log == oldLog || !log.contains("DIAG16")) && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.2)
+                log = diag.value as? String ?? ""
+            }
+            let tag = "diag16-\(iteration)-\(label)"
+            let attachment = XCTAttachment(string: log)
+            attachment.name = tag
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            print("DIAG16_RESULT iter=\(iteration) label=\(label) readiness=\(ready)")
+            for line in log.split(separator: "\n") {
+                print("DIAG16_LOG \(tag) \(line)")
+            }
+            XCTAssertTrue(log.contains("DIAG16 gesture="), tag)
+            XCTAssertTrue(log.contains(" end counter="), tag)
+        }
+
+        for iteration in 1...10 {
+            try dragAndCollect("Exposure", iteration: iteration, toHigh: iteration % 2 == 1)
+            try dragAndCollect("Contrast", iteration: iteration, toHigh: iteration % 2 == 1)
+        }
+    }
+
     func testStudioSliderDrags() throws { try checkSliders("studio") }
     func testMixerDrags() throws { try checkSliders("mixer") }
     func testGradingDrags() throws { try checkSliders("grading") }
