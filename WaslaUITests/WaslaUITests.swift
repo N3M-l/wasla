@@ -876,11 +876,14 @@ extension WaslaUITests {
         }
     }
 
-    /// بناء تشخيصي 16: عشر محاولات Exposure ثم Contrast على كل
-    /// محاكي، مع إرفاق سجل الإيماءة المترابط لكل سحبة حتى عند
-    /// غياب مؤشر الجاهزية. لا يفرض نجاح المؤشر؛ يفرض وجود
-    /// السجل وسلامته وتغيّر القيمة، ويطبع النتيجة للتصنيف.
-    func testDiagExposureContrast10() throws {
+    /// بناء تشخيصي 17 (توسيع 16 بقرار الفريق بعد #113):
+    /// التسلسل الأول Exposure ثم Contrast ثم Highlights عشر
+    /// مرات، ثم Color Grading ثم Shadows ثم Strength عشر
+    /// مرات، على كل محاكي وبنفس شروط السحب الأصلية. يرفق
+    /// سجل الإيماءة المترابط لكل سحبة حتى عند غياب مؤشر
+    /// الجاهزية؛ لا يفرض نجاح المؤشر، بل وجود السجل
+    /// وسلامته وتغيّر القيمة، ويطبع النتيجة للتصنيف.
+    func testDiagSequences10() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-wasla.resetUI", "-wasla.seedDemo", "-wasla.resetChart", "-wasla.language", "en", "-wasla.appearance", "dark"]
         app.launch()
@@ -923,12 +926,12 @@ extension WaslaUITests {
                 Thread.sleep(forTimeInterval: 0.2)
                 log = diag.value as? String ?? ""
             }
-            let tag = "diag16-\(iteration)-\(label)"
+            let tag = "diag17-\(iteration)-\(label == "Strength" ? "ShadowsStrength" : label)"
             let attachment = XCTAttachment(string: log)
             attachment.name = tag
             attachment.lifetime = .keepAlways
             add(attachment)
-            print("DIAG16_RESULT iter=\(iteration) label=\(label) readiness=\(ready)")
+            print("DIAG16_RESULT iter=\(iteration) label=\(label == "Strength" ? "ShadowsStrength" : label) readiness=\(ready)")
             for line in log.split(separator: "\n") {
                 print("DIAG16_LOG \(tag) \(line)")
             }
@@ -939,6 +942,18 @@ extension WaslaUITests {
         for iteration in 1...10 {
             try dragAndCollect("Exposure", iteration: iteration, toHigh: iteration % 2 == 1)
             try dragAndCollect("Contrast", iteration: iteration, toHigh: iteration % 2 == 1)
+            try dragAndCollect("Highlights", iteration: iteration, toHigh: iteration % 2 == 1)
+        }
+        func choose(_ id: String) {
+            let button = app.buttons[id].firstMatch
+            XCTAssertTrue(scrollUntilHittable(app, button), id)
+            button.tap()
+        }
+        choose("editor-section-color")
+        choose("editor-subtab-grading")
+        for iteration in 1...10 {
+            choose("editor-zone-shadows")
+            try dragAndCollect("Strength", iteration: iteration, toHigh: iteration % 2 == 1)
         }
     }
 
