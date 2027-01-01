@@ -1706,6 +1706,9 @@ struct EditorView: View {
             dragStart = currentSnapshot
         } else {
             isSliderDragging = false
+            #if DEBUG
+            if Self.recordingUITest { print("LIVE_QA visible=\(dragFrameCount)") }
+            #endif
             if let start = dragStart {
                 history.record(before: start, current: currentSnapshot)
                 dragStart = nil
@@ -2478,7 +2481,7 @@ struct EditorView: View {
                     let estimate = fallbackISO == nil
                         ? NoiseEstimator.estimate(data: previewData)
                         : nil
-                    let fast = ThumbnailImageCache.decode(data: sourceData ?? previewData, maxPixel: 512)?.cgImage
+                    let fast = ThumbnailImageCache.decode(data: sourceData ?? previewData, maxPixel: 384)?.cgImage
                     return (image, sourceData, estimate, fast)
                 }.value
                 guard photo.id == photoID else { return }
@@ -2544,13 +2547,18 @@ struct EditorView: View {
             }
             if dragSource == nil {
                 let source = await Task.detached(priority: .userInitiated) {
-                    ThumbnailImageCache.decode(data: data, maxPixel: 512)?.cgImage
+                    ThumbnailImageCache.decode(data: data, maxPixel: 384)?.cgImage
                 }.value
                 guard !Task.isCancelled, renderGeneration == generation, photo.id == id else { return }
                 dragSource = source
             }
             guard let source = dragSource else { return }
+            var lastRendered: EditSettings?
             while isSliderDragging && !Task.isCancelled && renderGeneration == generation && photo.id == id {
+                if lastRendered == photo.edit {
+                    try? await Task.sleep(nanoseconds: 12_000_000)
+                    continue
+                }
                 let edit = photo.edit
                 let pair = noisePreview
                 let work = Task.detached(priority: .userInitiated) { () -> (UIImage?, HistogramData) in
@@ -2570,7 +2578,7 @@ struct EditorView: View {
     #if DEBUG
                 if Self.recordingUITest && dragFrameCount < 2 { displayedEdit = edit }
     #endif
-                if photo.edit == edit { return }
+                lastRendered = edit
             }
         }
     }

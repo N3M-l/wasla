@@ -50,11 +50,21 @@ enum ImageEditor {
     /// معاينة رخيصة أثناء سحب المنزلقات: تصغير المصدر أولًا
     /// لحد أقصى 1600 بكسل، والتصدير يبقى كامل الدقة دائمًا.
     /// الوصفة نفسها بلا أي طبقة مختلفة عن التصدير.
+    // A cancelled high-resolution render may still be executing in Core Image.
+    // Keep the small tracking pass independent of that context and its cache.
+    private static let trackingContext = CIContext(options: [
+        .useSoftwareRenderer: false,
+        .workingFormat: CIFormat.RGBAh.rawValue,
+        .workingColorSpace: linearWorkingColorSpace,
+        .cacheIntermediates: false,
+        .memoryTarget: 48
+    ])
+
     static func renderInteractive(_ source: CGImage, edit: EditSettings) -> UIImage? {
         var fast = edit
         fast.noiseMode = .fast
         let result = apply(fast, to: CIImage(cgImage: source))
-        guard !Task.isCancelled, let frame = context.createCGImage(result, from: result.extent)
+        guard !Task.isCancelled, let frame = trackingContext.createCGImage(result, from: result.extent)
         else { return nil }
         return UIImage(cgImage: frame)
     }
