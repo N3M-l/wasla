@@ -84,6 +84,8 @@ struct EditorView: View {
     @State private var gestureID = UUID()
     @State private var displayedEdit: EditSettings?
     @State private var dragFrameCount = 0
+    @State private var diagLog = DiagGestureLog()
+    @State private var diagLogText = ""
     private static let recordingUITest = UITestSeed.isRequested
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -274,6 +276,18 @@ struct EditorView: View {
             }
         }
         .waslaScreen()
+        #if DEBUG
+        .overlay(alignment: .topLeading) {
+            if Self.recordingUITest {
+                Text("diag")
+                    .font(.system(size: 1))
+                    .opacity(0.01)
+                    .frame(width: 2, height: 2)
+                    .accessibilityIdentifier("editor-diag-log")
+                    .accessibilityValue(diagLogText)
+            }
+        }
+        #endif
         .environment(\.layoutDirection, appSettings.language.layoutDirection)
         .onChange(of: errorMessage) { _, newValue in
             if let newValue {
@@ -1682,6 +1696,11 @@ struct EditorView: View {
                            var changed = photo
                            changed.edit[keyPath: keyPath] = value
                            photo = changed
+                           #if DEBUG
+                           if Self.recordingUITest && isSliderDragging {
+                               diagLog.record("value", "exp=\(String(format: "%.3f", changed.edit.exposure)) con=\(String(format: "%.3f", changed.edit.contrast))")
+                           }
+                           #endif
                            if isSliderDragging { renderDrag() }
                        }),
                        range: range, gradient: gradient, resetValue: resetValue,
@@ -1696,6 +1715,11 @@ struct EditorView: View {
         if editing {
     #if DEBUG
             gestureID = UUID()
+            if Self.recordingUITest {
+                diagLog.begin(gesture: gestureID,
+                              exposure: photo.edit.exposure,
+                              contrast: photo.edit.contrast)
+            }
             lastLiveEdit = photo.edit
             liveSample = Self.recordingUITest ? visiblePhotoPixels() : nil
             displayedEdit = nil
@@ -1707,7 +1731,11 @@ struct EditorView: View {
         } else {
             isSliderDragging = false
             #if DEBUG
-            if Self.recordingUITest { print("LIVE_QA visible=\(dragFrameCount)") }
+            if Self.recordingUITest {
+                print("LIVE_QA visible=\(dragFrameCount)")
+                diagLogText = diagLog.finish(counter: dragFrameCount,
+                                             readiness: dragFrameCount >= 2)
+            }
             #endif
             if let start = dragStart {
                 history.record(before: start, current: currentSnapshot)
@@ -2560,6 +2588,11 @@ struct EditorView: View {
                     continue
                 }
                 let edit = photo.edit
+                #if DEBUG
+                if Self.recordingUITest {
+                    diagLog.record("renderStart", "exp=\(String(format: "%.3f", edit.exposure)) con=\(String(format: "%.3f", edit.contrast))")
+                }
+                #endif
                 let pair = noisePreview
                 let work = Task.detached(priority: .userInitiated) { () -> (UIImage?, HistogramData) in
                     if edit.aiNoiseEnabled, let pair, pair.edit == ImageEditor.NoisePreview.key(edit) {
@@ -2576,7 +2609,18 @@ struct EditorView: View {
                       isSliderDragging, let frame = result.0 else { return }
                 rendered = frame // Refresh the histogram with the full render on release.
     #if DEBUG
-                if Self.recordingUITest && dragFrameCount < 2 { displayedEdit = edit }
+                if Self.recordingUITest {
+                    diagLog.record("renderDone", "exp=\(String(format: "%.3f", edit.exposure)) con=\(String(format: "%.3f", edit.contrast)) size=\(Int(frame.size.width))x\(Int(frame.size.height))")
+                    if let cg = frame.cgImage, let bytes = cg.dataProvider?.data {
+                        let data = bytes as Data
+                        let log = diagLog
+                        Task.detached(priority: .utility) {
+                            let hash = DiagFrameHash.sampledFNV(data)
+                            await MainActor.run { log.record("frameHash", hash) }
+                        }
+                    }
+                    if dragFrameCount < 2 { displayedEdit = edit }
+                }
     #endif
                 lastRendered = edit
             }
@@ -2591,11 +2635,19 @@ struct EditorView: View {
         // the visible surface until two different edits have appeared.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
             guard gestureID == gesture, isSliderDragging, Self.recordingUITest else { return }
-            if let shown = displayedEdit, shown != lastLiveEdit,
-               let bytes = visiblePhotoPixels(), bytes != liveSample {
+            let shown = displayedEdit
+            let shownChanged = shown != nil && shown != lastLiveEdit
+            let bytes = shownChanged ? visiblePhotoPixels() : nil
+            let diff = (bytes != nil && liveSample != nil)
+                ? DiagFrameHash.sampledDiffCount(bytes!, liveSample!) : -1
+            diagLog.record("sample",
+                "shownChanged=\(shownChanged) bytes=\(bytes?.count ?? -1) diff=\(diff) counter=\(dragFrameCount)")
+            if let shown, shownChanged,
+               let bytes, bytes != liveSample {
                 liveSample = bytes
                 lastLiveEdit = shown
                 dragFrameCount += 1
+                diagLog.record("counted", "counter=\(dragFrameCount)")
             }
             if dragFrameCount < 2 { captureLivePixels(gesture: gesture) }
         }
