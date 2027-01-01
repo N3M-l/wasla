@@ -767,7 +767,16 @@ extension WaslaUITests {
         }
         waitFor(auto, "value == 'applied'")
         XCTAssertNotEqual(initial, exposure.value as? String)
-        let adjusted = try canvasPixels(app)
+        func changedCanvas(from previous: Data) throws -> Data {
+            let limit = Date().addingTimeInterval(4)
+            var pixels = try canvasPixels(app)
+            while pixels == previous && Date() < limit {
+                Thread.sleep(forTimeInterval: 0.12)
+                pixels = try canvasPixels(app)
+            }
+            return pixels
+        }
+        let adjusted = try changedCanvas(from: before)
         XCTAssertTrue(before != adjusted)
         attachScreenshot(of: app, name: "auto-applied")
         app.buttons["editor-undo"].firstMatch.tap()
@@ -780,7 +789,7 @@ extension WaslaUITests {
             XCTAssertTrue(button.isHittable, name)
             button.tap()
             waitFor(button, "selected == true")
-            let pixels = try canvasPixels(app)
+            let pixels = try changedCanvas(from: last)
             XCTAssertTrue(pixels != last, name)
             last = pixels
             attachScreenshot(of: app, name: "lighting-" + name)

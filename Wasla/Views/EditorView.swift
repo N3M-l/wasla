@@ -56,7 +56,7 @@ struct EditorView: View {
     @State private var livePassActive = false
     // Pay the first Core Image exposure kernel setup cost off the main
     // thread, once per process, before the first slider gesture.
-    private nonisolated static let warmExposure: Void = {
+    private nonisolated static let warmPreviewFilters: Void = {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let sample = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32), format: format).image { c in
@@ -65,7 +65,13 @@ struct EditorView: View {
         }
         var edit = EditSettings()
         edit.exposure = 0.25
-        if let source = sample.cgImage { _ = ImageEditor.renderInteractive(source, edit: edit) }
+        if let source = sample.cgImage {
+            _ = ImageEditor.renderInteractive(source, edit: edit)
+            edit.texture = 10
+            edit.clarity = 10
+            edit.sharpness = 20
+            _ = ImageEditor.renderInteractive(source, edit: edit)
+        }
     }()
     @State private var dragSource: CGImage?
     @State private var noisePreview: ImageEditor.NoisePreview?
@@ -125,6 +131,7 @@ struct EditorView: View {
     @State private var noiseEstimate: NoiseCurve.Suggestion?
     @State private var autoTask: Task<Void, Never>?
     @State private var isAnalyzing = false
+    @State private var presentedRecipe: EditSettings?
     @State private var isExporting = false
     @State private var shareURLs: [URL] = []
     @State private var showShare = false
@@ -1413,7 +1420,7 @@ struct EditorView: View {
         .disabled(photo.previewData == nil || isAnalyzing)
         .accessibilityIdentifier("editor-auto")
         .accessibilityLabel(appSettings.t("أوتو، الإضاءة والألوان والنويز والميلان", "Auto light, color, denoise and level"))
-        .accessibilityValue(isAnalyzing ? "busy" : (photo.appliedPresetName == "أوتو" ? "applied" : "ready"))
+        .accessibilityValue(isAnalyzing ? "busy" : (photo.appliedPresetName == "أوتو" && presentedRecipe == photo.edit ? "applied" : "ready"))
     }
 
     private func sectionTab(_ item: Section) -> some View {
@@ -1910,7 +1917,7 @@ struct EditorView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("lighting-" + look.rawValue)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityAddTraits(selected && presentedRecipe == photo.edit ? .isSelected : [])
                         .disabled(isAnalyzing || photo.previewData == nil)
                     }
                 }
@@ -2413,6 +2420,7 @@ struct EditorView: View {
     private func loadCurrentPhoto() {
         autoTask?.cancel()
         autoGeneration = UUID()
+        presentedRecipe = nil
         isAnalyzing = false
         stopRendering()
         dragSource = nil
@@ -2478,7 +2486,7 @@ struct EditorView: View {
                 previewSourceData = prepared.1
                 noiseEstimate = prepared.2
                 if dragSource == nil { dragSource = prepared.3 }
-                Task.detached(priority: .utility) { _ = Self.warmExposure }
+                Task.detached(priority: .utility) { _ = Self.warmPreviewFilters }
                 if photo.edit.isNeutral, let image = prepared.0 {
                     rendered = image
                 }
@@ -2649,6 +2657,7 @@ struct EditorView: View {
                 guard !Task.isCancelled, generation == renderGeneration else { return }
                 if let image = result.0 {
                     rendered = image
+                    presentedRecipe = edit
                     histogram = result.1
                 } else { noiseFailed = true }
             }
@@ -2699,6 +2708,7 @@ struct EditorView: View {
             else { return }
             if let image = result.0 {
                 rendered = image
+                presentedRecipe = edit
                 histogram = result.1
             } else {
                 errorMessage = WaslaError.renderFailed(name: name)
