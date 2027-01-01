@@ -15,12 +15,13 @@ final class DiagGestureLog {
     private var gestureTag = ""
     private var active = false
 
-    func begin(gesture: UUID, exposure: Double, contrast: Double) {
+    func begin(gesture: UUID, exposure: Double, contrast: Double,
+               highlights: Double, gradingShadowsStrength: Double) {
         events = []
         startUptime = ProcessInfo.processInfo.systemUptime
         gestureTag = String(gesture.uuidString.prefix(8))
         active = true
-        record("begin", "exp=\(fmt(exposure)) con=\(fmt(contrast))")
+        record("begin", "exp=\(fmt(exposure)) con=\(fmt(contrast)) hi=\(fmt(highlights)) gsh=\(fmt(gradingShadowsStrength))")
     }
 
     func record(_ kind: String, _ fields: String = "") {
