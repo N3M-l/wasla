@@ -54,6 +54,19 @@ struct EditorView: View {
     @State private var compactCollapsed = false
     @State private var showFilmstrip = false
     @State private var livePassActive = false
+    // Pay the first Core Image exposure kernel setup cost off the main
+    // thread, once per process, before the first slider gesture.
+    private nonisolated static let warmExposure: Void = {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let sample = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32), format: format).image { c in
+            c.cgContext.setFillColor(gray: 0.4, alpha: 1)
+            c.cgContext.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        var edit = EditSettings()
+        edit.exposure = 0.25
+        if let source = sample.cgImage { _ = ImageEditor.renderInteractive(source, edit: edit) }
+    }()
     @State private var dragSource: CGImage?
     @State private var noisePreview: ImageEditor.NoisePreview?
     @State private var noiseWork: Task<ImageEditor.NoisePreview?, Never>?
@@ -63,7 +76,7 @@ struct EditorView: View {
     @State private var liveSample: Data?
     @State private var photoRect: CGRect = .zero
     @State private var gestureID = UUID()
-    @State private var samplePending = false
+    @State private var displayedEdit: EditSettings?
     @State private var dragFrameCount = 0
     private static let recordingUITest = UITestSeed.isRequested
     #endif
@@ -1679,7 +1692,8 @@ struct EditorView: View {
             gestureID = UUID()
             lastLiveEdit = photo.edit
             liveSample = Self.recordingUITest ? visiblePhotoPixels() : nil
-            samplePending = false
+            displayedEdit = nil
+            if Self.recordingUITest { captureLivePixels(gesture: gestureID) }
             dragFrameCount = 0
     #endif
             isSliderDragging = true
@@ -2441,6 +2455,7 @@ struct EditorView: View {
                 previewSourceData = prepared.1
                 noiseEstimate = prepared.2
                 if dragSource == nil { dragSource = prepared.3 }
+                Task.detached(priority: .utility) { _ = Self.warmExposure }
                 if photo.edit.isNeutral, let image = prepared.0 {
                     rendered = image
                 }
@@ -2522,10 +2537,7 @@ struct EditorView: View {
                       isSliderDragging, let frame = result.0 else { return }
                 rendered = frame // Refresh the histogram with the full render on release.
     #if DEBUG
-                if Self.recordingUITest && lastLiveEdit != edit && !samplePending && dragFrameCount < 2 {
-                    samplePending = true
-                    captureLivePixels(gesture: gestureID, edit: edit)
-                }
+                if Self.recordingUITest && dragFrameCount < 2 { displayedEdit = edit }
     #endif
                 if photo.edit == edit { return }
             }
@@ -2535,17 +2547,18 @@ struct EditorView: View {
     #if DEBUG
     // Only the synthetic UI-test session can sample the visible photo.
     // Never save a window image. Compare a center crop after a display interval.
-    private func captureLivePixels(gesture: UUID, edit: EditSettings) {
-        // Finishing a render and starting a new one can change renderGeneration
-        // within one drag. Only a new touch may invalidate a pending sample.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.055) {
-            guard gestureID == gesture else { return }
-            defer { samplePending = false }
-            guard isSliderDragging, Self.recordingUITest, let bytes = visiblePhotoPixels(),
-                  bytes != liveSample else { return }
-            lastLiveEdit = edit
-            liveSample = bytes
-            dragFrameCount += 1
+    private func captureLivePixels(gesture: UUID) {
+        // A render may complete before SwiftUI presents it. Keep sampling
+        // the visible surface until two different edits have appeared.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            guard gestureID == gesture, isSliderDragging, Self.recordingUITest else { return }
+            if let shown = displayedEdit, shown != lastLiveEdit,
+               let bytes = visiblePhotoPixels(), bytes != liveSample {
+                liveSample = bytes
+                lastLiveEdit = shown
+                dragFrameCount += 1
+            }
+            if dragFrameCount < 2 { captureLivePixels(gesture: gesture) }
         }
     }
 
