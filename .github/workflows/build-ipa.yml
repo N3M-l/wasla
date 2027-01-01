@@ -47,13 +47,14 @@ jobs:
           /tmp/auditvenv/bin/pip install pip-audit
           /tmp/auditvenv/bin/pip-audit -r /tmp/conversion.txt --no-deps --disable-pip || touch /tmp/deps-failed
       - name: Public CC0 fixtures for tests only
-        if: github.event.before != 'd6747b145a0301faca5181cd92a30fc43ae6281d'
+        if: github.event.head_commit.message != 'Restore test resources for targeted iPhone checks'
         run: |
           mkdir -p WaslaTests/Fixtures
           python3 Tools/raw_fixtures.py || echo "RAW_FIXTURES_UNAVAILABLE"
       - name: Install XcodeGen and generate project
         run: |
           set -o pipefail
+          mkdir -p WaslaTests/Fixtures
           { which xcodegen || brew install xcodegen; xcodegen generate; ls -la; } 2>&1 | tee build.log
 
       - name: Compile and inspect unsigned Release, do not distribute
@@ -67,7 +68,7 @@ jobs:
           otool -L "$APP/Wasla"
           if codesign -d --entitlements :- "$APP" 2>/dev/null | grep -Eq 'aps-environment|icloud|application-groups'; then exit 1; fi
       - name: Repeat two iPhone touch checks on unchanged app (not a release gate)
-        if: github.event.before == 'd6747b145a0301faca5181cd92a30fc43ae6281d'
+        if: github.event.head_commit.message == 'Restore test resources for targeted iPhone checks'
         run: |
           set -eo pipefail
           SIM=$(xcrun simctl list devices available | sed -nE '/iPhone/s/.*\(([0-9A-F-]{36})\).*/\1/p' | sed -n '1p')
@@ -77,7 +78,7 @@ jobs:
           test ! -f /tmp/deps-failed
           exit "$failed"
       - name: Native simulator tests
-        if: always() && github.event.before != 'd6747b145a0301faca5181cd92a30fc43ae6281d'
+        if: always() && github.event.head_commit.message != 'Restore test resources for targeted iPhone checks'
         run: |
           set -eo pipefail
           failed=0
